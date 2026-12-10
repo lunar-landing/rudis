@@ -198,6 +198,10 @@ impl AofFile {
     }
     
     /// 写入帧数据的辅助函数
+    ///
+    /// 将"SELECT 切换帧(如需) + 命令帧 + 分隔符"拼进同一缓冲后单次 write_all：
+    /// 几 KB 内的单次写入对进程强杀是原子的——要么整块在盘上，要么整块不在，
+    /// 崩溃（kill -9）不会在文件尾部留下写了一半的帧。
     async fn write_frame(
         file: &mut tokio::fs::File,
         current_db_index: &mut usize,
@@ -205,23 +209,103 @@ impl AofFile {
         frame: &Frame,
         need_flush: &mut bool,
     ) -> Result<()> {
+        let mut buf: Vec<u8> = Vec::new();
+
         if idx != *current_db_index {
             let select_frame = Frame::Array(vec![
                 Frame::BulkString("SELECT".to_string()),
                 Frame::BulkString(idx.to_string()),
             ]);
 
-            file.write_all(&select_frame.as_bytes()).await?;
-            file.write_all(b"\r\n").await?;
+            buf.extend_from_slice(&select_frame.as_bytes());
+            buf.extend_from_slice(b"\r\n");
 
             *current_db_index = idx;
             *need_flush = true;
         }
-       
-        file.write_all(&frame.as_bytes()).await?;
-        file.write_all(b"\r\n").await?;
+
+        buf.extend_from_slice(&frame.as_bytes());
+        buf.extend_from_slice(b"\r\n");
         *need_flush = true;
-        
+
+        file.write_all(&buf).await?;
+
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 原子单写单元测试：切换库时写出 SELECT 帧 + 命令帧的完整序列；
+    /// 同库连续写入时不再重复 SELECT 帧
+    #[tokio::test]
+    async fn write_frame_emits_exact_bytes() {
+        let path = std::env::temp_dir().join(format!("rudis-wf-test-{}.aof", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+
+        // 场景1：切换库（0 → 5）
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .open(&path)
+            .await
+            .unwrap();
+        let mut current_db_index = 0usize;
+        let mut need_flush = false;
+
+        let set_frame = Frame::Array(vec![
+            Frame::BulkString("SET".to_string()),
+            Frame::BulkString("k".to_string()),
+            Frame::BulkString("v".to_string()),
+        ]);
+        AofFile::write_frame(&mut file, &mut current_db_index, 5, &set_frame, &mut need_flush)
+            .await
+            .unwrap();
+        file.flush().await.unwrap();
+        drop(file);
+
+        let select_frame = Frame::Array(vec![
+            Frame::BulkString("SELECT".to_string()),
+            Frame::BulkString("5".to_string()),
+        ]);
+        let mut expected = select_frame.as_bytes().to_vec();
+        expected.extend_from_slice(b"\r\n");
+        expected.extend_from_slice(&set_frame.as_bytes());
+        expected.extend_from_slice(b"\r\n");
+
+        let actual = std::fs::read(&path).unwrap();
+        assert_eq!(actual, expected, "切换库时应写出 SELECT 帧 + 命令帧的完整序列");
+        assert_eq!(current_db_index, 5);
+        assert!(need_flush);
+
+        // 场景2：同库（5）连续写入，不应再写 SELECT 帧
+        let mut file = tokio::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .await
+            .unwrap();
+        let del_frame = Frame::Array(vec![
+            Frame::BulkString("DEL".to_string()),
+            Frame::BulkString("k".to_string()),
+        ]);
+        let mut need_flush2 = false;
+        let expected_before = std::fs::read(&path).unwrap();
+        AofFile::write_frame(&mut file, &mut current_db_index, 5, &del_frame, &mut need_flush2)
+            .await
+            .unwrap();
+        file.flush().await.unwrap();
+        drop(file);
+
+        let mut expected_after = expected_before.clone();
+        expected_after.extend_from_slice(&del_frame.as_bytes());
+        expected_after.extend_from_slice(b"\r\n");
+
+        let actual2 = std::fs::read(&path).unwrap();
+        assert_eq!(actual2, expected_after, "同库写入不应再写 SELECT 帧");
+        assert!(need_flush2);
+
+        let _ = std::fs::remove_file(&path);
     }
 }

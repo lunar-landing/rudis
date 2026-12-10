@@ -288,3 +288,44 @@ fn tc6_select_boundary() {
     assert!(err.is_err(), "SELECT 16 应报错（超出 databases=16）");
     let _v: Value = redis::cmd("PING").query(&mut c).unwrap();
 }
+
+/// tc7 原子单写：高频写入后立即强杀，AOF 不应有半截帧，
+/// 重启后幸存的 key 值必须完整正确（原子写入前强杀可能留下写一半的帧）
+#[test]
+fn tc7_kill_during_writes_leaves_no_partial_frames() {
+    let mut s = TestServer::start(7, 16386);
+
+    // 高频写入 50 个 key，随后不做任何等待立即强杀
+    {
+        let mut c = s.conn();
+        for i in 0..50 {
+            let _: String = redis::cmd("SET")
+                .arg(format!("bulk:key:{}", i))
+                .arg(format!("value-{}", i))
+                .query(&mut c)
+                .unwrap();
+        }
+    }
+    let _ = s.child.kill();
+    let _ = s.child.wait();
+
+    // AOF 必须能被完整解析（半截帧会导致解析异常/数据错乱）
+    let aof = s.aof_content();
+    assert!(aof.contains("bulk:key"), "写入应已落盘");
+
+    s.restart();
+    {
+        let mut c = s.conn();
+        let mut survived = 0;
+        for i in 0..50 {
+            let key = format!("bulk:key:{}", i);
+            let r: Option<String> = redis::cmd("GET").arg(&key).query(&mut c).unwrap();
+            if let Some(v) = r {
+                assert_eq!(v, format!("value-{}", i), "幸存 key 的值必须完整无损坏: {}", key);
+                survived += 1;
+            }
+            // 未幸存的 key（崩溃时尚未落盘）允许缺席——崩溃语义为丢最后若干条
+        }
+        assert!(survived > 0, "至少应有部分 key 幸存");
+    }
+}
