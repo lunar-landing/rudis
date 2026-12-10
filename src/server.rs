@@ -20,6 +20,7 @@ use crate::store::db_manager::DatabaseManager;
 use crate::network::connection::Connection;
 use crate::replication::ReplicationManager;
 use crate::command::Command;
+use crate::cmds::server::flushdb::Flushdb;
 use crate::frame::Frame;
 
 mod async_dispatch;
@@ -146,6 +147,20 @@ impl Server {
             match command {
                 Command::Select(select) => {
                     current_db_index = select.get_db_index();
+                },
+                Command::Flushall(_) => {
+                    // FLUSHALL 是广播语义：replay 时必须清空所有库，
+                    // 否则 FLUSHALL 之前写入各库的数据会在重启后复活
+                    for sender in db_manager.get_senders() {
+                        let (tx, rx) = oneshot::channel();
+                        let message = DatabaseMessage::Command {
+                            sender: tx,
+                            command: Command::Flushdb(Flushdb::new()),
+                        };
+                        if sender.send(message).await.is_ok() {
+                            let _ = rx.await;
+                        }
+                    }
                 },
                 _ => {
                     let db_sender = db_manager.get_sender(current_db_index);

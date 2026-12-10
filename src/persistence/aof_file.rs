@@ -71,6 +71,38 @@ impl AofFile {
         Ok(frames)
     }
     
+    /// 扫描 AOF 文件中最后一个 SELECT 帧的库索引
+    ///
+    /// actor 内存状态会随进程重置，但文件里已写的历史 SELECT 不会，
+    /// 两者失同步会导致后续写命令在切换回某库时漏写 SELECT 帧，
+    /// replay 时数据错落库。
+    async fn scan_last_db_index(file_path: &PathBuf) -> usize {
+        let content = match tokio::fs::read(file_path).await {
+            Ok(c) => c,
+            Err(_) => return 0,                    // 文件不存在/读失败 → 新实例，默认 0 号库
+        };
+        let separator = b"\r\n\r\n";               // 与 read_all_frames 相同的帧分隔符
+        let mut last_index = 0;
+        let mut start = 0usize;
+        while start < content.len() {
+            let pos = match content[start..].windows(separator.len()).position(|w| w == separator) {
+                Some(p) => p,
+                None => break,
+            };
+            let end = start + pos;
+            let frame_data = &content[start..end + separator.len() / 2];
+            if let Ok(frame) = Frame::parse_from_bytes(frame_data) {
+                if frame.get_arg(0).map(|s| s.to_uppercase() == "SELECT").unwrap_or(false) {
+                    if let Some(idx) = frame.get_arg(1).and_then(|s| s.parse::<usize>().ok()) {
+                        last_index = idx;          // 不断覆盖 → 循环结束即"最后一个 SELECT"
+                    }
+                }
+            }
+            start = end + separator.len();
+        }
+        last_index
+    }
+
     /// 后台 AOF 写入任务
     pub async fn persist_loop(file_path: PathBuf, mut receiver: Receiver<(usize, Frame)>, sync_strategy: SyncStrategy) {
 
@@ -95,7 +127,9 @@ impl AofFile {
             }
         };
 
-        let mut current_db_index = 0; // 跟踪数据库索引
+        // 跟踪数据库索引：启动时扫描文件里最后一条 SELECT 帧，
+        // 使写入方的记忆与文件已写内容对齐，避免重启后漏补 SELECT 帧导致重放串库
+        let mut current_db_index = Self::scan_last_db_index(&file_path).await;
         
         // 为 everysec 策略创建定时器
         let mut interval_timer: Option<Interval> = match sync_strategy {
