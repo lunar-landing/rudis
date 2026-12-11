@@ -285,6 +285,8 @@ impl Command {
             "REPLCONF" => Command::Replconf(Replconf::parse_from_frame(frame)?),
             "LRANGE" => Command::Lrange(Lrange::parse_from_frame(frame)?),
             "PSYNC" => Command::Psync(Psync::parse_from_frame(frame)?),
+            "SAVE" => Command::Save(Save::parse_from_frame(frame)?),
+            "BGSAVE" => Command::Bgsave(Bgsave::parse_from_frame(frame)?),
             "GETSET" => Command::GetSet(GetSet::parse_from_frame(frame)?),
             "CLIENT" => Command::Client(Client::parse_from_frame(frame)?),
             "INFO" => Command::Info(Info::parse_from_frame(frame)?),
