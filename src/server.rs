@@ -5,7 +5,9 @@ use tokio::net::TcpStream;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot;
@@ -95,21 +97,31 @@ impl Server {
                             
                             // 检查 maxclients 限制
                             if self.session_manager.is_over_max_clients(self.args.maxclients) {
-                                let connection = crate::network::connection::Connection::new(stream);
-                                let error_frame = crate::frame::Frame::Error("ERR max number of clients reached".to_string());
-                                tokio::spawn(async move {
-                                    connection.write_bytes(error_frame.as_bytes()).await;
-                                });
+                                tokio::spawn(reject_connection(stream));
                                 continue;
                             }
                             
-                            let aof_sender = self.aof_sender.clone(); 
+                            let aof_sender = self.aof_sender.clone();
                             let session_manager_clone = self.session_manager.clone();
                             let db_manager_clone = self.db_manager.clone();
                             let state_clone = self.state.clone();
                             let mut handler = Handler::new(db_manager_clone, session_manager_clone, stream, self.args.clone(), aof_sender, state_clone);
+
+                            // panic 兜底:handler 任务 panic 时兜底清理会话,防止会话泄漏占满 maxclients(C2)
+                            let panic_session_id = handler.get_session().get_id();
+                            let panic_state = self.state.clone();
+                            let panic_sessions = self.session_manager.clone();
                             tokio::spawn(async move {
-                                handler.handle().await;
+                                let inner = tokio::spawn(async move {
+                                    handler.handle().await;
+                                });
+                                if let Err(e) = inner.await {
+                                    if e.is_panic() {
+                                        log::error!("Handler panicked, cleaning up session {}", panic_session_id);
+                                        panic_state.cleanup_session(panic_session_id).await;
+                                        panic_sessions.remove_session(panic_session_id);
+                                    }
+                                }
                             });
                         }
                         Err(e) => {
@@ -180,6 +192,29 @@ impl Server {
         println!();
         Ok(())
     }
+}
+
+/// 拒绝超限连接:排干输入 → 回错误帧 → 优雅关闭
+///
+/// 不能"写完帧直接 drop":关闭时若接收队列还压着客户端未读的命令字节,
+/// 内核会发 RST 强制重置,把刚写入的错误帧连同双向缓冲一起作废,
+/// 客户端只会看到"连接被重置"。必须:
+///   1) 先排干客户端已发出的字节;
+///   2) 写错误帧;
+///   3) shutdown() 发 FIN 优雅关闭——客户端先读到帧,再见到 EOF。
+async fn reject_connection(mut stream: TcpStream) {
+    let mut drain = [0u8; 512];
+
+    // 1) 排干客户端已发出的首条命令(最多等 200ms,没发就算了)
+    let _ = tokio::time::timeout(Duration::from_millis(200), stream.read(&mut drain)).await;
+
+    // 2) 回错误帧
+    let error_frame = crate::frame::Frame::Error("ERR max number of clients reached".to_string());
+    let _ = stream.write_all(&error_frame.as_bytes()).await;
+
+    // 3) 优雅关闭:发 FIN 后再短暂排干尾部数据,防止任何残余字节触发 RST
+    let _ = stream.shutdown().await;
+    let _ = tokio::time::timeout(Duration::from_millis(200), stream.read(&mut drain)).await;
 }
 
 pub struct Handler {
