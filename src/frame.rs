@@ -135,14 +135,13 @@ impl Frame {
             return Ok(None);
         }
 
-        match Frame::find_frame_end(bytes)? {
-            Some(frame_end) => {
-                let frame_bytes = &bytes[..frame_end];
-                let frame = Frame::parse_from_bytes(frame_bytes)?;
-                Ok(Some((frame, frame_end)))
-            }
+        if let Some(frame_end) = Frame::find_frame_end(bytes) {
+            let frame_bytes = &bytes[..frame_end];
+            let frame = Frame::parse_from_bytes(frame_bytes)?;
+            Ok(Some((frame, frame_end)))
+        } else {
             // 当前数据还不足以构成一个完整的帧
-            None => Ok(None),
+            Ok(None)
         }
     }
     
@@ -151,10 +150,10 @@ impl Frame {
      *
      * @param bytes 二进制数据
      */
-    fn find_frame_end(bytes: &[u8]) -> Result<Option<usize>, Error> {
+    fn find_frame_end(bytes: &[u8]) -> Option<usize> {
        
         if bytes.is_empty() {
-            return Ok(None);
+            return None;
         }
         
         match bytes[0] {
@@ -169,47 +168,39 @@ impl Frame {
                     }
                 }
                 
-                let line_end = match line_end {
-                    Some(pos) => pos,
-                    None => return Ok(None),
-                };
+                let line_end = line_end?;
                 if line_end >= bytes.len() {
-                    return Ok(None);
+                    return None;
                 }
                 
                 // 解析数组长度
-                let line = match std::str::from_utf8(&bytes[1..line_end - 2]) {
-                    Ok(s) => s,
-                    Err(_) => return Ok(None),
-                };
-                let array_len: usize = match line.parse() {
-                    Ok(n) => n,
-                    Err(_) => return Ok(None),
-                };
+                let line = std::str::from_utf8(&bytes[1..line_end - 2]).ok()?;
+                let array_len: usize = line.parse().ok()?;
                 
                 // 计算数组元素的结束位置
                 let mut current_pos = line_end;
                 for _ in 0..array_len {
                     if current_pos >= bytes.len() {
-                        return Ok(None);
+                        return None;
                     }
                     
-                    match Frame::find_element_end(&bytes[current_pos..])? {
-                        Some(element_end) => current_pos += element_end,
-                        None => return Ok(None),
+                    if let Some(element_end) = Frame::find_element_end(&bytes[current_pos..]) {
+                        current_pos += element_end;
+                    } else {
+                        return None;
                     }
                 }
                 
-                Ok(Some(current_pos))
+                Some(current_pos)
             },
             b'+' | b'-' | b':' => {
                 // 简单字符串、错误、整数类型
                 for i in 1..bytes.len() {
                     if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-                        return Ok(Some(i + 2));
+                        return Some(i + 2);
                     }
                 }
-                Ok(None)
+                None
             },
             b'$' => {
 
@@ -222,33 +213,24 @@ impl Frame {
                     }
                 }
                 
-                let line_end = match line_end {
-                    Some(pos) => pos,
-                    None => return Ok(None),
-                };
+                let line_end = line_end?;
                 if line_end >= bytes.len() {
-                    return Ok(None);
+                    return None;
                 }
                 
                 // 解析字符串长度
-                let line = match std::str::from_utf8(&bytes[1..line_end - 2]) {
-                    Ok(s) => s,
-                    Err(_) => return Ok(None),
-                };
+                let line = std::str::from_utf8(&bytes[1..line_end - 2]).ok()?;
                 if line == "-1" { // NULL批量字符串
-                    return Ok(Some(line_end));
+                    return Some(line_end);
                 }
                 
-                let str_len: usize = match line.parse() {
-                    Ok(n) => n,
-                    Err(_) => return Ok(None),
-                };
+                let str_len: usize = line.parse().ok()?;
                 
                 // 字符串内容 + \r\n
                 if line_end + str_len + 2 <= bytes.len() {
-                    Ok(Some(line_end + str_len + 2))
+                    Some(line_end + str_len + 2)
                 } else {
-                    Ok(None)
+                    None
                 }
             },
             b'~' => {
@@ -262,44 +244,44 @@ impl Frame {
                     }
                 }
                 
-                let len_end = match len_end {
-                    Some(pos) => pos,
-                    None => return Ok(None),
-                };
+                let len_end = len_end?;
                 if len_end >= bytes.len() {
-                    return Ok(None);
+                    return None;
                 }
                 
-                let len_str = match std::str::from_utf8(&bytes[1..len_end - 2]) {
-                    Ok(s) => s,
-                    Err(_) => return Ok(None),
-                };
-                let data_len: usize = match len_str.parse() {
-                    Ok(n) => n,
-                    Err(_) => return Ok(None),
-                };
+                let len_str = std::str::from_utf8(&bytes[1..len_end - 2]).ok()?;
+                let data_len: usize = len_str.parse().ok()?;
                 
                 if len_end + data_len + 2 <= bytes.len() {
-                    Ok(Some(len_end + data_len + 2))
+                    Some(len_end + data_len + 2)
                 } else {
-                    Ok(None)
+                    None
                 }
             },
-            _ => Ok(None),
+            _ => None,
         }
     }
-
+    
     /**
      * 查找元素的结束位置
      *
      * @param bytes 二进制数据
      */
-    fn find_element_end(bytes: &[u8]) -> Result<Option<usize>, Error> {
+    fn find_element_end(bytes: &[u8]) -> Option<usize> {
         if bytes.is_empty() {
-            return Ok(None);
+            return None;
         }
         
         match bytes[0] {
+            b'*' => Frame::find_frame_end(bytes),
+            b'+' | b'-' | b':' => {
+                for i in 1..bytes.len() {
+                    if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                        return Some(i + 2);
+                    }
+                }
+                None
+            },
             b'$' => {
                 // 找到长度行的结束
                 let mut line_end = None;
@@ -310,42 +292,28 @@ impl Frame {
                     }
                 }
                 
-                let line_end = match line_end {
-                    Some(pos) => pos,
-                    None => return Ok(None),
-                };
+                let line_end = line_end?;
                 if line_end >= bytes.len() {
-                    return Ok(None);
+                    return None;
                 }
                 
                 // 解析字符串长度
-                let line = match std::str::from_utf8(&bytes[1..line_end - 2]) {
-                    Ok(s) => s,
-                    Err(_) => return Ok(None),
-                };
+                let line = std::str::from_utf8(&bytes[1..line_end - 2]).ok()?;
                 if line == "-1" {
                     // NULL批量字符串
-                    return Ok(Some(line_end));
+                    return Some(line_end);
                 }
                 
-                let str_len: usize = match line.parse() {
-                    Ok(n) => n,
-                    Err(_) => return Ok(None),
-                };
+                let str_len: usize = line.parse().ok()?;
                 
                 // 字符串内容 + \r\n
                 if line_end + str_len + 2 <= bytes.len() {
-                    Ok(Some(line_end + str_len + 2))
+                    Some(line_end + str_len + 2)
                 } else {
-                    Ok(None)
+                    None
                 }
             },
-            // 数组元素只允许 bulk string($) 类型——与 parse_array 的解码约束一致,
-            // 同时消除 find_frame_end 经 '*' 元素无限递归导致的栈溢出(C1)
-            other => Err(Error::msg(format!(
-                "Protocol error: expected '$', got '{}'",
-                other as char
-            ))),
+            _ => None,
         }
     }
 

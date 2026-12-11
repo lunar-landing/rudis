@@ -175,11 +175,7 @@ pub enum Command {
 }
 impl Command {
     pub fn parse_from_frame(frame: Frame) -> Result<Self, Error> {
-        // 空数组(*)或非数组帧没有命令名,回错误帧而非 panic(C2)
-        let command_name = match frame.get_arg(0) {
-            Some(name) => name,
-            None => return Err(Error::msg("ERR unknown command ''")),
-        };
+        let command_name = frame.get_arg(0).unwrap();
         let command = match command_name.to_uppercase().as_str() {
             "AUTH" => Command::Auth(Auth::parse_from_frame(frame)?),
             "DEL" => Command::Del(Del::parse_from_frame(frame)?),
