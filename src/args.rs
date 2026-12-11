@@ -134,12 +134,23 @@ impl Args {
         }
         
         // save - 只有在命令行未设置时才使用配置文件的值
+        // 配置文件格式与 Redis 一致：save <seconds> <changes>（空格分隔，按对解析，支持一行多条规则）
         if self.save.is_empty() {
             if let Some(save_rules) = config_map.get("save") {
-                self.save = save_rules
-                    .split_whitespace()
-                    .filter_map(|s| SaveRule::from_str(s).ok())
-                    .collect();
+                let tokens: Vec<&str> = save_rules.split_whitespace().collect();
+                let mut rules = Vec::new();
+                for pair in tokens.chunks(2) {
+                    if pair.len() == 2 {
+                        if let (Ok(seconds), Ok(changes)) =
+                            (pair[0].parse::<u64>(), pair[1].parse::<u64>())
+                        {
+                            rules.push(SaveRule { seconds, changes });
+                        }
+                    }
+                }
+                if !rules.is_empty() {
+                    self.save = rules;
+                }
             }
         }
         
