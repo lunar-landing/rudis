@@ -361,6 +361,7 @@ impl Handler {
                 read_buffer.drain(0..used_len);
 
                 log::debug!("Received frame: {}", frame.to_string());
+                let frame = crate::command::absolutize_relative_expiry(frame);   // 相对 TTL → 绝对(修复重启复活/TTL 顺延)
                 let frame_copy = frame.clone();
                 if self.session.is_in_transaction() {
                     let command_name = frame.get_arg(0).unwrap_or_default().to_uppercase();
@@ -453,6 +454,7 @@ impl Handler {
         let transaction_frames = self.session.get_transaction_frames().clone();
         let mut results = Vec::new();
         for frame in transaction_frames {
+            let frame_copy = frame.clone();
             let command = match Command::parse_from_frame(frame) {
                 Ok(cmd) => cmd,
                 Err(e) => {
@@ -461,38 +463,43 @@ impl Handler {
                 }
             };
 
+            let should_propagate = command.propagate_aof_if_needed();
+
             match command {
                 Command::Exec(_) | Command::Multi(_) | Command::Discard(_) => {
                     results.push(Frame::Error("ERR nested transaction commands not allowed".to_string()));
                 },
                 _ => {
-    
-                    if let Some(res) = dispatch(self, &command).await {
-                        match res {
-                            Ok(frame) => results.push(frame),
-                            Err(e) => results.push(Frame::Error(e.to_string())),
+                    let exec_result = if let Some(res) = dispatch(self, &command).await {
+                        res
+                    } else {
+                        // 为了避免递归（实际不会有, 解决 Rust 编译问题）
+                        match command {
+                            Command::Auth(auth) => auth.apply(self),
+                            Command::Client(client) => client.apply(),
+                            Command::Replconf(replconf) => replconf.apply(self),
+                            Command::Save(save) => save.apply(self.db_manager.clone(), self.args.clone()).await,
+                            Command::Bgsave(bgsave) => bgsave.apply(self.db_manager.clone(), self.args.clone()).await,
+                            Command::Psync(psync) => psync.apply(self.db_manager.clone(), self.args.clone()).await,
+                            Command::Flushall(flushall) => flushall.apply(self.db_manager.clone()).await,
+                            Command::Move(r#move) => r#move.apply(self).await,
+                            Command::Select(select) => select.apply(self),
+                            Command::Unknown(unknown) => unknown.apply(),
+                            Command::Ping(ping) => ping.apply(),
+                            Command::Echo(echo) => echo.apply(),
+                            _ => self.apply_db_command(command).await,
                         }
-                        continue;
-                    }
-
-                    // 为了避免递归（实际不会有, 解决 Rust 编译问题）
-                    let result = match command {
-                        Command::Auth(auth) => auth.apply(self),
-                        Command::Client(client) => client.apply(),
-                        Command::Replconf(replconf) => replconf.apply(self),
-                        Command::Save(save) => save.apply(self.db_manager.clone(), self.args.clone()).await,
-                        Command::Bgsave(bgsave) => bgsave.apply(self.db_manager.clone(), self.args.clone()).await,
-                        Command::Psync(psync) => psync.apply(self.db_manager.clone(), self.args.clone()).await,
-                        Command::Flushall(flushall) => flushall.apply(self.db_manager.clone()).await,
-                        Command::Move(r#move) => r#move.apply(self).await,
-                        Command::Select(select) => select.apply(self),
-                        Command::Unknown(unknown) => unknown.apply(),
-                        Command::Ping(ping) => ping.apply(),
-                        Command::Echo(echo) => echo.apply(),
-                        _ => self.apply_db_command(command).await,
                     };
-                    match result {
-                        Ok(frame) => results.push(frame),
+                    match exec_result {
+                        Ok(frame) => {
+                            results.push(frame);
+                            if should_propagate {
+                                if let Some(ref aof_sender) = self.aof_sender {
+                                    let _ = aof_sender.send((self.session.get_current_db(), frame_copy.clone())).await;
+                                }
+                                self.propagate_to_slaves(frame_copy.clone()).await;
+                            }
+                        },
                         Err(e) => results.push(Frame::Error(e.to_string())),
                     }
                 }

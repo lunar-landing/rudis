@@ -1,4 +1,5 @@
 use anyhow::Error;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{store::db::{Db, Structure}, frame::Frame};
 
@@ -28,6 +29,8 @@ impl Set {
 
         let args = frame.get_args();
 
+        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0);
         // 检测 EX 和 PX 是否存在
         let mut ttl: Option<u64> = None; // 默认 ttl 为 0
         for (idx, item) in args.iter().enumerate() {
@@ -38,6 +41,16 @@ impl Set {
                             ttl = match item.as_str() {
                                 "EX" => Some(ttl_value.parse::<u64>()? * 1000), // EX 秒
                                 "PX" => Some(ttl_value.parse::<u64>()?), // PX 毫秒
+                                _ => None,
+                            };
+                            break; // 找到 ttl 后退出循环
+                        }
+                    },
+                    "EXAT" | "PXAT" => {
+                        if let Some(ttl_value) = args.get(idx + 1) {
+                            ttl = match item.as_str() {
+                                "EXAT" => Some(ttl_value.parse::<u64>()?.saturating_mul(1000).saturating_sub(now_ms)), // 绝对秒→剩余毫秒
+                                "PXAT" => Some(ttl_value.parse::<u64>()?.saturating_sub(now_ms)), // 绝对毫秒→剩余毫秒
                                 _ => None,
                             };
                             break; // 找到 ttl 后退出循环

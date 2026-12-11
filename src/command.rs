@@ -1,4 +1,5 @@
 use anyhow::Error;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     cmds::{
@@ -173,8 +174,81 @@ pub enum Command {
     Georadius(Georadius),
     Georadiusbymember(Georadiusbymember),
 }
+
+/// 相对 TTL → 绝对时间戳(EXPIRE/PEXPIRE/SETEX/PSETEX/SET EX|PX):
+/// 解析时即转为绝对,使运行语义与 AOF 落盘一致,
+/// 修复重启重放「重新计时」导致的过期 key 复活与 TTL 顺延。
+/// 其余帧原样返回。
+pub(crate) fn absolutize_relative_expiry(frame: Frame) -> Frame {
+    let now_s = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0);
+    let now_ms = now_s.saturating_mul(1000);
+    if let Frame::Array(args) = &frame {
+        if args.len() >= 3 {
+            if let (Frame::BulkString(cmd), Frame::BulkString(ttl)) = (&args[0], &args[2]) {
+                // EXPIRE/PEXPIRE/SETEX/PSETEX:ttl 统一在第 3 参数位
+                let abs: Option<u64> = match cmd.to_uppercase().as_str() {
+                    "EXPIRE"  => ttl.parse::<u64>().ok().map(|s| now_s.saturating_add(s)),                          // EXPIREAT 秒
+                    "PEXPIRE" => ttl.parse::<u64>().ok().map(|ms| now_ms.saturating_add(ms)),                      // PEXPIREAT 毫秒
+                    "SETEX"   => ttl.parse::<u64>().ok().map(|s| now_ms.saturating_add(s.saturating_mul(1000))),   // PXAT 毫秒
+                    "PSETEX"  => ttl.parse::<u64>().ok().map(|ms| now_ms.saturating_add(ms)),
+                    _ => None,
+                };
+                if let Some(abs) = abs {
+                    return match cmd.to_uppercase().as_str() {
+                        "EXPIRE" => Frame::Array(vec![          // EXPIREAT key <绝对秒>
+                            Frame::BulkString("EXPIREAT".into()),
+                            args[1].clone(),
+                            Frame::BulkString(abs.to_string().into()),
+                        ]),
+                        "PEXPIRE" => Frame::Array(vec![         // PEXPIREAT key <绝对毫秒>
+                            Frame::BulkString("PEXPIREAT".into()),
+                            args[1].clone(),
+                            Frame::BulkString(abs.to_string().into()),
+                        ]),
+                        _ => Frame::Array(vec![                 // SETEX/PSETEX → SET key value PXAT <绝对毫秒>
+                            Frame::BulkString("SET".into()),
+                            args[1].clone(),
+                            args[3].clone(),
+                            Frame::BulkString("PXAT".into()),
+                            Frame::BulkString(abs.to_string().into()),
+                        ]),
+                    };
+                }
+            }
+        }
+        // SET k v EX|PX <ttl> → SET k v PXAT <abs>(SET 选项形态同样转绝对)
+        if args.len() >= 5 {
+            if let (Frame::BulkString(cmd), Frame::BulkString(opt), Frame::BulkString(ttl)) =
+                (&args[0], &args[3], &args[4])
+            {
+                if cmd.to_uppercase() == "SET" {
+                    let abs: Option<u64> = match opt.to_uppercase().as_str() {
+                        "EX" => ttl.parse::<u64>().ok().map(|s| now_ms.saturating_add(s.saturating_mul(1000))),
+                        "PX" => ttl.parse::<u64>().ok().map(|ms| now_ms.saturating_add(ms)),
+                        _ => None,
+                    };
+                    if let Some(abs) = abs {
+                        let mut out = vec![
+                            args[0].clone(),
+                            args[1].clone(),
+                            args[2].clone(),
+                            Frame::BulkString("PXAT".into()),
+                            Frame::BulkString(abs.to_string().into()),
+                        ];
+                        for a in &args[5..] { out.push(a.clone()); }
+                        return Frame::Array(out);
+                    }
+                }
+            }
+        }
+    }
+    frame
+}
+
 impl Command {
     pub fn parse_from_frame(frame: Frame) -> Result<Self, Error> {
+        let frame = absolutize_relative_expiry(frame);
         let command_name = frame.get_arg(0).unwrap();
         let command = match command_name.to_uppercase().as_str() {
             "AUTH" => Command::Auth(Auth::parse_from_frame(frame)?),
