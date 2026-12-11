@@ -38,7 +38,7 @@ impl Zremrangebylex {
                 removed
             }
             Some(_) => {
-                return Ok(Frame::Error("ERR Operation against a key holding the wrong kind of value".to_string()));
+                return Ok(Frame::Error("WRONGTYPE Operation against a key holding the wrong kind of value".to_string()));
             }
             None => 0,
         };

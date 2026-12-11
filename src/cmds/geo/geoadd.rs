@@ -31,7 +31,7 @@ impl Geoadd {
         // 使用 entry API 简化逻辑
         let geo = match db.get_mut(&self.key) {
             Some(Structure::Geo(geo)) => geo,
-            Some(_) => return Ok(Frame::Error("ERR Operation against a key holding the wrong kind of value".to_string())),
+            Some(_) => return Ok(Frame::Error("WRONGTYPE Operation against a key holding the wrong kind of value".to_string())),
             None => {
                 db.insert(self.key.clone(), Structure::Geo(Geo::new()));
                 match db.get_mut(&self.key).unwrap() {

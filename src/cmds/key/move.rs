@@ -157,13 +157,15 @@ impl Move {
         let (set_tx, set_rx) = tokio::sync::oneshot::channel();
         let set_message = crate::store::db::DatabaseMessage::Command { 
             sender: set_tx, 
-            command: crate::command::Command::Set(crate::cmds::string::set::Set { 
-                key: key.clone(), 
+            command: crate::command::Command::Set(crate::cmds::string::set::Set {
+                key: key.clone(),
                 val: match &structure {
                     crate::store::db::Structure::String(s) => s.clone(),
                     _ => return Ok(Frame::Error("Unsupported value type for MOVE command".to_string())),
                 },
                 ttl: None,
+                nx: false,
+                xx: false,
             })
         };
         

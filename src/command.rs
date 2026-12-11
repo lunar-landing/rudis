@@ -188,10 +188,11 @@ pub(crate) fn absolutize_relative_expiry(frame: Frame) -> Frame {
             if let (Frame::BulkString(cmd), Frame::BulkString(ttl)) = (&args[0], &args[2]) {
                 // EXPIRE/PEXPIRE/SETEX/PSETEX:ttl 统一在第 3 参数位
                 let abs: Option<u64> = match cmd.to_uppercase().as_str() {
-                    "EXPIRE"  => ttl.parse::<u64>().ok().map(|s| now_s.saturating_add(s)),                          // EXPIREAT 秒
-                    "PEXPIRE" => ttl.parse::<u64>().ok().map(|ms| now_ms.saturating_add(ms)),                      // PEXPIREAT 毫秒
-                    "SETEX"   => ttl.parse::<u64>().ok().map(|s| now_ms.saturating_add(s.saturating_mul(1000))),   // PXAT 毫秒
-                    "PSETEX"  => ttl.parse::<u64>().ok().map(|ms| now_ms.saturating_add(ms)),
+                    // ttl<=0 不绝对化：EXPIRE/PEXPIRE 走自身删键语义，SETEX/PSETEX 由命令层拒绝 EX 0
+                    "EXPIRE"  => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_s.saturating_add(s)),                          // EXPIREAT 秒
+                    "PEXPIRE" => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|ms| now_ms.saturating_add(ms)),                      // PEXPIREAT 毫秒
+                    "SETEX"   => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_ms.saturating_add(s.saturating_mul(1000))),   // PXAT 毫秒
+                    "PSETEX"  => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|ms| now_ms.saturating_add(ms)),
                     _ => None,
                 };
                 if let Some(abs) = abs {
@@ -223,9 +224,10 @@ pub(crate) fn absolutize_relative_expiry(frame: Frame) -> Frame {
                 (&args[0], &args[3], &args[4])
             {
                 if cmd.to_uppercase() == "SET" {
+                    // EX/PX ttl<=0 不绝对化：SET 解析层的零值校验拒绝并回 invalid expire time
                     let abs: Option<u64> = match opt.to_uppercase().as_str() {
-                        "EX" => ttl.parse::<u64>().ok().map(|s| now_ms.saturating_add(s.saturating_mul(1000))),
-                        "PX" => ttl.parse::<u64>().ok().map(|ms| now_ms.saturating_add(ms)),
+                        "EX" => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_ms.saturating_add(s.saturating_mul(1000))),
+                        "PX" => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|ms| now_ms.saturating_add(ms)),
                         _ => None,
                     };
                     if let Some(abs) = abs {

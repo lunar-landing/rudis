@@ -35,6 +35,10 @@ impl Psetex {
             Ok(ms) => ms,
             Err(_) => return Err(Error::msg("ERR value is not an integer or out of range")),
         };
+        if milliseconds == 0 {
+            // 对齐 Redis：0 毫秒过期视为调用方错误
+            return Err(Error::msg("ERR invalid expire time in psetex"));
+        }
 
         Ok(Psetex {
             key: final_key,

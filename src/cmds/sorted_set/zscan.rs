@@ -80,7 +80,7 @@ impl Zscan {
                 ]))
             }
             Some(_) => {
-                Ok(Frame::Error("ERR Operation against a key holding the wrong kind of value".to_string()))
+                Ok(Frame::Error("WRONGTYPE Operation against a key holding the wrong kind of value".to_string()))
             }
             None => {
                 Ok(Frame::Array(vec![

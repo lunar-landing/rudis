@@ -38,7 +38,7 @@ impl Sdiffstore {
                 match structure {
                     Structure::Set(set) => set.clone(),
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         return Ok(Frame::Error(f.to_string()));
                     }
                 }
@@ -59,7 +59,7 @@ impl Sdiffstore {
                             }
                         },
                         _ => {
-                            let f = "ERR Operation against a key holding the wrong kind of value";
+                            let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                             return Ok(Frame::Error(f.to_string()));
                         }
                     }

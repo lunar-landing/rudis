@@ -33,7 +33,8 @@ impl GetSet {
         // 插入新值（覆盖旧值）
         db.insert(self.key.clone(), Structure::String(self.value.clone()));
 
-        // TODO 是否移除过期时间
+        // GETSET 整体覆盖清除旧 TTL（对齐 Redis，原 TODO 落地）
+        db.clear_expire(&self.key);
 
         // 返回结果：旧值或 nil
         match old_value {

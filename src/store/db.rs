@@ -122,7 +122,8 @@ impl Db {
                         Ok(f) => {
                             let _ = sender.send(f);
                         },
-                        Err(e) => eprintln!("Error applying command: {:?}", e),
+                        // apply 返回 Err 时，把错误文案作为 -ERR 回复帧正常回传（对齐 Redis）
+                        Err(e) => { let _ = sender.send(Frame::Error(format!("{}", e))); },
                     }
                 },
                 Some(DatabaseMessage::CleanExpired) => {
@@ -317,6 +318,11 @@ impl Db {
     pub fn expire(&mut self, key: String, ttl: u64) {
         let expire_time = SystemTime::now() + std::time::Duration::from_millis(ttl);
         self.expire_records.insert(key, expire_time);
+    }
+
+    /// 清除键的过期登记（SET/MSET/GETSET 等整体覆盖语义使用，对齐 Redis：覆盖后旧 TTL 失效）
+    pub fn clear_expire(&mut self, key: &str) {
+        self.expire_records.remove(key);
     }
 
     /**

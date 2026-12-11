@@ -57,7 +57,7 @@ impl Pfcount {
                     Ok(Frame::Integer(hll.count() as i64))
                 },
                 Some(_) => {
-                    let f = "ERR Operation against a key holding the wrong kind of value";
+                    let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                     Ok(Frame::Error(f.to_string()))
                 },
                 None => {
@@ -77,8 +77,8 @@ impl Pfcount {
                         has_valid_hll = true;
                     },
                     Some(_) => {
-                        // 如果某个 key 不是 HyperLogLog 类型，返回错误
-                        let f = format!("ERR Operation against a key holding the wrong kind of value: {}", key);
+                        // 如果某个 key 不是 HyperLogLog 类型，返回错误（对齐 Redis：WRONGTYPE 类别）
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value".to_string();
                         return Ok(Frame::Error(f));
                     },
                     None => {

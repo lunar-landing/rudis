@@ -85,6 +85,6 @@ pub fn extract_members_with_scores(structure: &Structure) -> Result<Vec<(String,
     match structure {
         Structure::SortedSet(set) => Ok(set.members_with_scores()),
         Structure::Set(set) => Ok(set.iter().map(|m| (m.clone(), 1.0)).collect()),
-        _ => Err(Error::msg("ERR Operation against a key holding the wrong kind of value")),
+        _ => Err(Error::msg("WRONGTYPE Operation against a key holding the wrong kind of value")),
     }
 }
