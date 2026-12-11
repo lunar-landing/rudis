@@ -22,10 +22,13 @@ impl Incr {
                 match structure {
                     Structure::String(str) => {
                         match str.parse::<i64>() {
-                            Ok(mut num) => {
-                                num += 1;
-                                *str = num.to_string();
-                                Ok(Frame::Integer(num))
+                            Ok(num) => {
+                                // 对齐 Redis：计数器到 i64 边界报错并保留原值（防回绕静默产生错误数据）
+                                let new_value = num.checked_add(1).ok_or_else(|| {
+                                    Error::msg("ERR increment or decrement would overflow")
+                                })?;
+                                *str = new_value.to_string();
+                                Ok(Frame::Integer(new_value))
                             },
                             Err(_) => {
                                 let f = "ERR value is not an integer or out of range";

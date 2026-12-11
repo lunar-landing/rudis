@@ -25,10 +25,13 @@ impl Decrby {
                 match structure {
                     Structure::String(str) => {
                         match str.parse::<i64>() {
-                            Ok(mut num) => {
-                                num -= self.decrement;
-                                *str = num.to_string();
-                                Ok(Frame::Integer(num))
+                            Ok(num) => {
+                                // 对齐 Redis：i64 边界报错并保留原值
+                                let new_value = num.checked_sub(self.decrement).ok_or_else(|| {
+                                    Error::msg("ERR increment or decrement would overflow")
+                                })?;
+                                *str = new_value.to_string();
+                                Ok(Frame::Integer(new_value))
                             },
                             Err(_) => {
                                 let f = "ERR value is not an integer or out of range";
@@ -43,7 +46,10 @@ impl Decrby {
                 }
             },
             None => {
-                let new_value = -self.decrement;
+                // 对齐 Redis：i64 边界报错（decrement = i64::MIN 时取负本身也溢出）
+                let new_value = 0i64.checked_sub(self.decrement).ok_or_else(|| {
+                    Error::msg("ERR increment or decrement would overflow")
+                })?;
                 db.insert(self.key.clone(), Structure::String(new_value.to_string()));
                 Ok(Frame::Integer(new_value))
             }
