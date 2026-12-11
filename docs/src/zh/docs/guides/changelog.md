@@ -17,6 +17,8 @@ next: false
 
 ### 2026-12-12
 
+- **INCR 家族溢出报错** —— INCR/DECR/INCRBY/DECRBY/HINCRBY 五个计数命令此前用裸 i64 加减：计数器到 i64 边界（±9223372036854775807）再加减会静默回绕成负数（release 构建整数溢出不报错），计数器从最大正数瞬移到最小负数且无任何提示，依赖计数器的业务全被污染。现改用 checked_add/checked_sub，溢出时报 `-ERR increment or decrement would overflow` 并保留原值（对齐 Redis 5.0.14 t_string.c 的同号溢出显式预判）；DECRBY 缺键分支的取负溢出一并修复（`0e9891d`）
+- **APPEND 回复长度 + WRONGTYPE 类别补漏** —— APPEND 此前一律回 +OK（追加后的长度信息丢失，按返回值做拼接/截断判断的客户端无从计算），现按 Redis 语义回追加后的字节长度（:N，Unicode 按字节计）；类型冲突分支的自造文案 `ERR wrong type for 'append' command` 补齐为标准 `-WRONGTYPE Operation against a key holding the wrong kind of value`（82 处统一时因文案不同被精确串替换漏掉的漏网点）（`0e9891d`）
 - **SET/SETEX/PSETEX 零过期时间校验** —— `SET k v EX 0`、`SETEX k 0 v`、`PSETEX k 0 v` 此前被接受并回 +OK，键写入后在毫秒内静默蒸发（0 秒过期几乎必然是调用方 TTL 算错，报成功等于掩盖 bug）；现对齐 Redis 拒绝并回 `-ERR invalid expire time in set|setex|psetex`。根因有两层：命令解析层缺零值校验，且会话层的相对过期绝对化预处理（absolutize_relative_expiry）会把 `EX 0` 提前改写成 PXAT 绕过解析校验——两层都已修复（解析层补零值校验，预处理对 ttl≤0 不再改写）；EXPIRE 家族的 0/负值删键语义不受影响（`2c75784`）
 - **RENAME 错误回复修复** —— 对不存在的键执行 RENAME 时，客户端会收到内部调试字符串 `-RecvError(())`：apply 层返回的 `Result::Err`（文案本为正确的 "ERR no such key"）在数据库任务消费点被直接丢弃，会话侧等不到回复，把 oneshot 通道失败的调试信息当作回复发出，内部实现细节泄漏且无语义信息。现统一在消费点把 apply 的 Err 转为标准 `-ERR` 回复帧正常回传，一处修复覆盖所有 apply 返回 `Result::Err` 的命令（与会话级合批 CommandBatch 分支处理一致）（`2c75784`）
 - **SET NX/XX 选项修复** —— 该功能在 0.0.1 版实现过（`054fa2b`），restructure 重写时丢失；重写后的 SET 对 NX/XX 静默忽略：键已存在仍覆盖写入、键不存在仍创建，分布式锁等依赖 NX 的场景互斥语义失效。现按 Redis 语义恢复：NX=仅键不存在时写入、XX=仅键存在时写入，条件不满足回 nil bulk 不写入，NX 与 XX 同时给报 `ERR syntax error`（`2c75784`）
