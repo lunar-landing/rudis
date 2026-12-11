@@ -593,6 +593,15 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
           link: '/zh/docs/advance/replication',
         },
       ],
+    },
+    {
+      text: '性能',
+      items: [
+        {
+          text: '性能基准',
+          link: '/zh/docs/perf/benchmark',
+        },
+      ],
     }
   ]
 }
@@ -1183,6 +1192,15 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
         {
           text: 'Replication',
           link: '/docs/advance/replication',
+        },
+      ],
+    },
+    {
+      text: 'Performance',
+      items: [
+        {
+          text: 'Benchmark Baseline',
+          link: '/docs/perf/benchmark',
         },
       ],
     }

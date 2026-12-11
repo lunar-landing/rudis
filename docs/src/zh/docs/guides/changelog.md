@@ -15,6 +15,16 @@ next: false
 
 以下为本仓库（lunarlanding/rudis）在 v0.4.0 基础上的维护性修复与调整，按时间倒序。
 
+### 2026-12-12
+
+- **SET/SETEX/PSETEX 零过期时间校验** —— `SET k v EX 0`、`SETEX k 0 v`、`PSETEX k 0 v` 此前被接受并回 +OK，键写入后在毫秒内静默蒸发（0 秒过期几乎必然是调用方 TTL 算错，报成功等于掩盖 bug）；现对齐 Redis 拒绝并回 `-ERR invalid expire time in set|setex|psetex`。根因有两层：命令解析层缺零值校验，且会话层的相对过期绝对化预处理（absolutize_relative_expiry）会把 `EX 0` 提前改写成 PXAT 绕过解析校验——两层都已修复（解析层补零值校验，预处理对 ttl≤0 不再改写）；EXPIRE 家族的 0/负值删键语义不受影响（`2c75784`）
+- **RENAME 错误回复修复** —— 对不存在的键执行 RENAME 时，客户端会收到内部调试字符串 `-RecvError(())`：apply 层返回的 `Result::Err`（文案本为正确的 "ERR no such key"）在数据库任务消费点被直接丢弃，会话侧等不到回复，把 oneshot 通道失败的调试信息当作回复发出，内部实现细节泄漏且无语义信息。现统一在消费点把 apply 的 Err 转为标准 `-ERR` 回复帧正常回传，一处修复覆盖所有 apply 返回 `Result::Err` 的命令（与会话级合批 CommandBatch 分支处理一致）（`2c75784`）
+- **SET NX/XX 选项修复** —— 该功能在 0.0.1 版实现过（`054fa2b`），restructure 重写时丢失；重写后的 SET 对 NX/XX 静默忽略：键已存在仍覆盖写入、键不存在仍创建，分布式锁等依赖 NX 的场景互斥语义失效。现按 Redis 语义恢复：NX=仅键不存在时写入、XX=仅键存在时写入，条件不满足回 nil bulk 不写入，NX 与 XX 同时给报 `ERR syntax error`（`2c75784`）
+- **EXPIRE 家族回复类型与语义修复** —— EXPIRE/PEXPIRE/EXPIREAT/PEXPIREAT 此前一律回 +OK（键不存在也"成功"），客户端无法判断设置是否命中；现对齐 Redis 回 :1（成功）/ :0（键不存在）；负值过期与过去时间戳从报 -ERR 改为立即删键回 :1。同批修复两个衍生缺陷：给不存在的键设 EXPIRE 后，残留过期记录会误杀后续重建的同名键（幽灵键误杀）；SETEX 后普通 SET 不清除 TTL，键到旧期限凭空消失（GETSET 遗留的 TODO 一并落地）（`2c75784`）
+- **WRONGTYPE 错误类别统一** —— 全库 82 处键类型冲突错误此前以 -ERR 前缀甚至自造的 "Type parsing error" 返回，现按 Redis 5.0.14 源码（server.c `shared.wrongtypeerr`）统一为 `-WRONGTYPE Operation against a key holding the wrong kind of value`，覆盖 string/list/hash/set/zset/geo/hyperloglog 全部类型域；类型冲突操作依旧拒绝且零副作用，仅错误类别与文案对齐（`2c75784`）
+- **基准测试体系建立** —— 新增零依赖压测客户端 `tools/bench.js`（14 场景 × pipeline 1/16 两档，50 连接 / 10 万键 / 64B 值），建立维护版性能基线：pipeline=1 全场景 4.2万~6.2万 ops/s（p99 < 2.5ms），pipeline=16 峰值 30.7万 ops/s；定位主要卡点为每库单任务串行消费（每命令 ≈0.47µs 队列往返 + 每回复一次写系统调用），方法与数据见[性能基准](/zh/docs/perf/benchmark)文档
+- **会话级合批方案完成验证（待应用）** —— 存储命令按读轮打包进队、DB 任务逐条按序执行、回复合并单次写出；隔离副本 10 项语义冒烟全过（事务同包/认证同批/阻塞唤醒/AOF 顺序），pipeline=16 GET 26.9万→52.2万（+94%）、HGET +103%、LRANGE +94%，pipeline=1 无回退；完整 diff 与评审材料见仓库根 `rudis-batch-code.html`，待批准后应用主仓库，方案细节见[会话级合批](/zh/docs/perf/batch)
+
 ### 2026-12-11
 
 - **SAVE / BGSAVE 命令接入分发表** —— 两个命令的实现早已存在，但未接入命令解析表，客户端发送时一直返回 unknown command；接线后 SAVE 立即落盘（走原子替换），BGSAVE 语义与 SAVE 相同（`47dcb7d`）
