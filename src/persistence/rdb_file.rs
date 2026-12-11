@@ -116,10 +116,19 @@ impl RdbFile {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut file = File::create(&self.path)?;
+        // 先在内存完成序列化,再落盘——序列化阶段任何失败都不再触碰旧文件
         let config = config::standard();
         let serialized = encode_to_vec(&*self, config)?;
+
+        // 原子替换:写同目录临时文件 → 落盘 → rename 覆盖旧文件
+        // 任何时刻崩溃,dump.rdb 要么是旧的完整文件,要么是新的完整文件
+        let tmp_path = self.path.with_extension("rdb.tmp");
+        let mut file = File::create(&tmp_path)?;
         file.write_all(&serialized)?;
+        file.flush()?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, &self.path)?;
         Ok(())
     }
 
