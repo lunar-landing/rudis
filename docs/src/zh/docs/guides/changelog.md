@@ -17,6 +17,9 @@ next: false
 
 ### 2026-12-12
 
+- **EXISTS 多键计数修复** —— EXISTS 此前为单键实现：解析只取第一个参数，多键调用（`EXISTS k1 k2`）的后续参数被静默丢弃、恒按首键回 1/0，与 Redis 可变参数语义（返回存在的键个数）不符，依赖多键计数的锁检测/批量预判全部走错分支。现改为收全部参数逐键计数（对齐 Redis 2.8+ 可变参数语义）；MOVE 命令内部两处 Exists 构造点连带适配（`e20ce22`）
+- **HSET 多字段语义升级（修复数据静默丢失）** —— HSET 此前停留在 Redis 4.0 之前的单字段版：只解析一对 field/value，多字段调用的后半被静默丢弃——实测 `HSET h f1 v1 f2 v2` 后 f2/v2 未写入（HLEN=1，数据丢失无任何报错）且恒回 :1。现升级为 Redis 4.0+ 可变参数语义：field/value 成对解析、奇偶校验拒绝缺参，返回新建字段个数（覆盖不计）；HMSET 保持多字段回 +OK 不变（`e20ce22`）
+- **PING 带消息回显** —— PING 此前为无参实现恒回 +PONG。现对齐 Redis 两态语义：无参回 +PONG，带消息时原样回显 bulk（`PING hello` → `"hello"`），并补多参数校验（`PING a b` 报 wrong number）；redis-cli --latency 等「发送-回显比对」类健康探测恢复可用（`e20ce22`）
 - **INCR 家族溢出报错** —— INCR/DECR/INCRBY/DECRBY/HINCRBY 五个计数命令此前用裸 i64 加减：计数器到 i64 边界（±9223372036854775807）再加减会静默回绕成负数（release 构建整数溢出不报错），计数器从最大正数瞬移到最小负数且无任何提示，依赖计数器的业务全被污染。现改用 checked_add/checked_sub，溢出时报 `-ERR increment or decrement would overflow` 并保留原值（对齐 Redis 5.0.14 t_string.c 的同号溢出显式预判）；DECRBY 缺键分支的取负溢出一并修复（`0e9891d`）
 - **APPEND 回复长度 + WRONGTYPE 类别补漏** —— APPEND 此前一律回 +OK（追加后的长度信息丢失，按返回值做拼接/截断判断的客户端无从计算），现按 Redis 语义回追加后的字节长度（:N，Unicode 按字节计）；类型冲突分支的自造文案 `ERR wrong type for 'append' command` 补齐为标准 `-WRONGTYPE Operation against a key holding the wrong kind of value`（82 处统一时因文案不同被精确串替换漏掉的漏网点）（`0e9891d`）
 - **SET/SETEX/PSETEX 零过期时间校验** —— `SET k v EX 0`、`SETEX k 0 v`、`PSETEX k 0 v` 此前被接受并回 +OK，键写入后在毫秒内静默蒸发（0 秒过期几乎必然是调用方 TTL 算错，报成功等于掩盖 bug）；现对齐 Redis 拒绝并回 `-ERR invalid expire time in set|setex|psetex`。根因有两层：命令解析层缺零值校验，且会话层的相对过期绝对化预处理（absolutize_relative_expiry）会把 `EX 0` 提前改写成 PXAT 绕过解析校验——两层都已修复（解析层补零值校验，预处理对 ttl≤0 不再改写）；EXPIRE 家族的 0/负值删键语义不受影响（`2c75784`）
