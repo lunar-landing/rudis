@@ -17,6 +17,8 @@ next: false
 
 ### 2026-12-12
 
+- **ZADD 支持 NX/XX/CH/INCR 选项** —— ZADD 此前不支持任何选项：解析层把选项当 score 位置解析，`ZADD z NX 1 a` 报 wrong number of arguments。现对齐 Redis 5 zaddGenericCommand：选项段大小写不敏感，NX=仅新增（已存在跳过）、XX=仅更新（不存在跳过）、CH=返回值口径改为新增+修改数（同分更新不计）、INCR=增量模式（返回加后的新分数，NX+已存在/XX+不存在回 null bulk）；NX 与 XX 同用报错，INCR 仅支持单对（`3ad6c5c`）
+- **BGSAVE 回复文案对齐** —— BGSAVE 成功回复由 +OK 改为 +Background saving started（对齐 Redis server.c bgSaveCommand 的状态回复）（`3ad6c5c`）
 - **EXISTS 多键计数修复** —— EXISTS 此前为单键实现：解析只取第一个参数，多键调用（`EXISTS k1 k2`）的后续参数被静默丢弃、恒按首键回 1/0，与 Redis 可变参数语义（返回存在的键个数）不符，依赖多键计数的锁检测/批量预判全部走错分支。现改为收全部参数逐键计数（对齐 Redis 2.8+ 可变参数语义）；MOVE 命令内部两处 Exists 构造点连带适配（`e20ce22`）
 - **HSET 多字段语义升级（修复数据静默丢失）** —— HSET 此前停留在 Redis 4.0 之前的单字段版：只解析一对 field/value，多字段调用的后半被静默丢弃——实测 `HSET h f1 v1 f2 v2` 后 f2/v2 未写入（HLEN=1，数据丢失无任何报错）且恒回 :1。现升级为 Redis 4.0+ 可变参数语义：field/value 成对解析、奇偶校验拒绝缺参，返回新建字段个数（覆盖不计）；HMSET 保持多字段回 +OK 不变（`e20ce22`）
 - **PING 带消息回显** —— PING 此前为无参实现恒回 +PONG。现对齐 Redis 两态语义：无参回 +PONG，带消息时原样回显 bulk（`PING hello` → `"hello"`），并补多参数校验（`PING a b` 报 wrong number）；redis-cli --latency 等「发送-回显比对」类健康探测恢复可用（`e20ce22`）
