@@ -41,6 +41,7 @@ impl Bgsave {
         }
         rdb_file.last_save_changes = changes;
         let _ = rdb_file.save();
-        Ok(Frame::Ok)
+        // 对齐 Redis：BGSAVE 成功回状态文案（server.c bgSaveCommand → addReplyStatus）
+        Ok(Frame::SimpleString("Background saving started".to_string()))
     }
 }
