@@ -8,7 +8,7 @@ description: "Benchmark baseline of the Rudis maintenance build: methodology, en
 
 ## Overview
 
-This document records the benchmark baseline of the Rudis maintenance build (based on v0.4.0, commit `f31e34d`), measured on 2026-12-12. The baseline serves two purposes: an anchor for future optimizations (see [Session-level Batching](./batch.md)), and a clear explanation of where the throughput ceiling comes from.
+This document records the benchmark baseline of the Rudis maintenance build (based on v0.4.0, commit `9d891f1`), measured on 2026-12-12. The baseline serves two purposes: an anchor for future optimizations, and a clear explanation of where the throughput ceiling comes from.
 
 ## Environment
 
@@ -33,74 +33,51 @@ The client covers 14 scenarios (PING / SET / GET / INCR / SET+DEL / SET+EXPIRE /
 - **SET+DEL / SET+EXPIRE**: following the redis-benchmark convention, pairs rotate over the keyspace; reported numbers are pair throughput (1 op per pair).
 - `-ERR` replies are counted separately, so unsupported commands show up directly in the err column.
 
-Single runs are sensitive to machine load (external processes can saturate all 20 logical cores; observed run-to-run variance up to 3×). The tables below show the **best of multiple runs** — the capability upper bound of a quiet machine. For reproduction, take medians over several runs during idle periods.
+Single runs are sensitive to machine load (external processes can saturate all 20 logical cores; observed run-to-run variance up to 3×). The tables below show the **best of multiple runs** — the capability upper bound of a quiet machine. For reproduction, take medians over several runs during idle periods. Another lesson learned the hard way: pipeline=16 must be run **in small scenario groups** (fresh seed per group, ~20 s per group) — running the full suite continuously for ~90 s degrades the later scenarios by up to an order of magnitude (LPUSH measured 197,760 → 22,514), producing fake regressions.
 
 ## Baseline: pipeline=1 (single-command RTT)
 
 | Scenario | ops/s | avg | p50 | p99 |
 |----------|------:|-----:|-----:|-----:|
-| PING | 61,656 | 0.810ms | 0.759ms | 1.884ms |
-| SET 64B | 59,103 | 0.845ms | 0.807ms | 1.475ms |
-| GET | 61,132 | 0.817ms | 0.778ms | 1.494ms |
-| INCR | 53,575 | 0.932ms | 0.840ms | 2.256ms |
-| SET+DEL | 45,408 | 1.099ms | 1.016ms | 2.004ms |
-| SET+EXPIRE | 41,737 | 1.196ms | 1.077ms | 2.419ms |
-| HSET | 49,529 | 1.008ms | 0.900ms | 2.288ms |
-| HGET | 53,769 | 0.929ms | 0.861ms | 1.862ms |
-| LPUSH | 53,771 | 0.929ms | 0.869ms | 1.696ms |
-| LRANGE 100 | 43,991 | 1.135ms | 1.093ms | 1.931ms |
-| SADD | 54,613 | 0.914ms | 0.851ms | 1.773ms |
-| SISMEMBER | 55,784 | 0.895ms | 0.825ms | 2.083ms |
-| ZADD | 50,532 | 0.988ms | 0.912ms | 1.968ms |
-| ZSCORE | 60,221 | 0.829ms | 0.787ms | 1.611ms |
+| PING | 65,280 | 0.765ms | 0.743ms | 1.294ms |
+| SET 64B | 58,742 | 0.850ms | 0.822ms | 1.315ms |
+| GET | 59,446 | 0.840ms | 0.811ms | 1.479ms |
+| INCR | 56,894 | 0.878ms | 0.843ms | 1.399ms |
+| SET+DEL | 45,271 | 1.103ms | 1.040ms | 1.823ms |
+| SET+EXPIRE | 45,639 | 1.093ms | 1.034ms | 1.793ms |
+| HSET | 53,937 | 0.926ms | 0.879ms | 1.669ms |
+| HGET | 57,170 | 0.874ms | 0.817ms | 2.071ms |
+| LPUSH | 53,248 | 0.938ms | 0.877ms | 1.732ms |
+| LRANGE 100 | 39,381 | 1.268ms | 1.169ms | 2.784ms |
+| SADD | 51,990 | 0.961ms | 0.895ms | 1.777ms |
+| SISMEMBER | 58,183 | 0.858ms | 0.816ms | 1.556ms |
+| ZADD | 51,012 | 0.979ms | 0.915ms | 1.793ms |
+| ZSCORE | 57,136 | 0.874ms | 0.822ms | 1.640ms |
 
-Latency is client-measured round-trip (including client and loopback overhead); p99 stays below 2.5 ms across all scenarios. Of the ~0.8 ms single-command RTT, loopback TCP itself accounts for only ~0.019 ms (verified with a same-host echo server); the rest is the wake-up chain across multiple async tasks.
+Latency is client-measured round-trip (including client and loopback overhead); p99 stays below 2.8 ms across all scenarios. Of the ~0.8 ms single-command RTT, loopback TCP itself accounts for only ~0.019 ms (verified with a same-host echo server); the rest is the wake-up chain across multiple async tasks.
 
 ## Baseline: pipeline=16 (batched throughput)
 
 | Scenario | ops/s | | Scenario | ops/s |
 |----------|------:|---|----------|------:|
-| PING | 307,504 | | LPUSH | 195,862 |
-| SET 64B | 187,056 | | LRANGE 100 | 36,096 |
-| GET | 268,816 | | SADD | 167,335 |
-| INCR | 197,588 | | SISMEMBER | 234,240 |
-| SET+DEL | 91,185 | | ZADD | 146,960 |
-| SET+EXPIRE | 102,917 | | ZSCORE | 246,779 |
-| HSET | 176,936 | | HGET | 245,944 |
+| PING | 321,925 | | LPUSH | 171,152 |
+| SET 64B | 193,408 | | LRANGE 100 | 27,259 |
+| GET | 250,687 | | SADD | 180,193 |
+| INCR | 203,737 | | SISMEMBER | 218,437 |
+| SET+DEL | 106,932 | | ZADD | 126,011 |
+| SET+EXPIRE | 101,837 | | ZSCORE | 172,688 |
+| HSET | 178,358 | | HGET | 216,763 |
 
-With deep pipelining, throughput converges to a 250–300k cmd/s plateau and does not grow with connection count — the typical signature of a **single-consumer bottleneck**.
+With deep pipelining, throughput clearly tiers: inline-answered PING alone sits at the 320k level, string operations at 190–250k, set/zset operations at 130–220k, and LRANGE (which reads back the whole list) alone at 27k — none growing with connection count, the typical signature of a **single-consumer bottleneck**.
 
 ## Architectural observation: where the ceiling comes from
 
 All commands of a database go through one 1024-capacity mpsc channel and are consumed one at a time by a single tokio task (the `run` loop in `src/store/db.rs`); reads and writes are fully serialized. Two measurements confirm this:
 
-1. PING is answered inline in the session task and **never enters the queue**: 307,504 ops/s. The fastest queued command, GET, reaches 268,816 ops/s — the ~40k gap is the cost of one "mpsc send + oneshot reply" round trip (≈0.47 µs per command).
+1. PING is answered inline in the session task and **never enters the queue**: 321,925 ops/s. The fastest queued command, GET, reaches 250,687 ops/s — the ~71k gap is the cost of one "mpsc send + oneshot reply" round trip (≈0.9 µs per command).
 2. Even reads take `&mut self` (for the `expire_if_needed` check), pinning the whole database to a single owning task.
 
-[Session-level batching](./batch.md) targets exactly this round-trip cost; breaking the serialization ceiling itself would require per-key sharding across multiple tasks.
-
-## Latest measurement: session-level batching (verified, pending application)
-
-Targeting the queue round-trip cost above, the session-level batching proposal has been compiled, smoke-tested (10/10 semantic checks) and benchmarked on an isolated worktree (design and verification details: [Session-level Batching](./batch.md)). **The change is not applied to the main repository yet**; the table below is measured on the verification worktree and becomes official data once applied:
-
-| Scenario | Baseline | Batched | Change |
-|----------|---------:|--------:|-------:|
-| GET | 268,816 | **521,797** | **+94%** |
-| HGET | 245,944 | **499,125** | **+103%** |
-| LRANGE 100 | 36,096 | 69,989 | +94% |
-| SISMEMBER | 234,240 | 357,205 | +52% |
-| SET+DEL | 91,185 | 137,307 | +51% |
-| SET+EXPIRE | 102,917 | 134,117 | +30% |
-| HSET | 176,936 | 232,576 | +31% |
-| SET 64B | 187,056 | 234,229 | +25% |
-| INCR | 197,588 | 254,795 | +29% |
-| SADD | 167,335 | 217,797 | +30% |
-| ZADD | 146,960 | 188,683 | +29% |
-| ZSCORE | 246,779 | 316,539 | +28% |
-| PING | 307,504 | 254,203 | -17% (Handler path, no batching benefit; machine-noise range) |
-| LPUSH | 195,862 | 143,042 | -27% (blocking family stays inline, no benefit) |
-
-pipeline=1 is unchanged within noise (e.g. GET 56,939 vs 61,132 ops/s) — with batch depth 1 there is nothing to coalesce and no extra overhead.
+Breaking the serialization ceiling itself would require per-key sharding across multiple tasks.
 
 ## Reproducing
 
@@ -109,10 +86,11 @@ pipeline=1 is unchanged within noise (e.g. GET 56,939 vs 61,132 ops/s) — with 
 cargo +stable-x86_64-pc-windows-msvc build --release
 
 # Start the server under test (dedicated port, persistence off)
-./target/x86_64-pc-windows-msvc/release/rudis-server.exe --port 6380 --webport 7380 --bind 127.0.0.1 --appendonly no
+./target/release/rudis-server.exe --port 6380 --webport 7380 --bind 127.0.0.1 --appendonly no
 
-# Full benchmark (seeds 100k keys + 14 scenarios × 2 pipeline depths, ~2.5 min)
-node tools/bench.js --port 6380 --dur 3000
+# Benchmark: pipeline=1 can run as one full suite; pipeline=16 must run in small groups (fresh seed per group, see Methodology)
+node tools/bench.js --port 6380 --dur 3000 --pipe 1
+node tools/bench.js --port 6380 --dur 3000 --pipe 16 --scen "PING,SET 64B,GET"
 
 # Useful flags: --scen pick scenarios (comma-separated), --pipe pipeline depth, --noseed skip seeding, --conns concurrency
 ```
