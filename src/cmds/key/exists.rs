@@ -2,31 +2,35 @@ use anyhow::Error;
 use crate::{store::db::Db, frame::Frame};
 
 pub struct Exists {
-    pub key: String,
+    pub keys: Vec<String>,
 }
 
 impl Exists {
-    
+
+    /**
+     * 解析命令帧：EXISTS key [key ...]（可变参数，对齐 Redis：返回存在的键个数）
+     *
+     * @param frame 命令帧
+     */
     pub fn parse_from_frame(frame: Frame) -> Result<Self, Error> {
-        let key = frame.get_arg(1);
-        if key.is_none() {
+        let keys = frame.get_args_from_index(1);
+        if keys.is_empty() {
             return Err(Error::msg("ERR wrong number of arguments for 'exists' command"));
         }
-        let key_str = key.unwrap().to_string(); // 键
-        Ok(Exists {
-            key: key_str,
-        })
+        Ok(Exists { keys })
     }
 
-    pub fn new(key: String) -> Self {
-        Exists { key }
+    pub fn new(keys: Vec<String>) -> Self {
+        Exists { keys }
     }
 
+    /**
+     * 执行命令逻辑：逐个统计存在的键个数
+     *
+     * @param db 数据库
+     */
     pub fn apply(self, db: &Db) -> Result<Frame, Error> {
-        if db.exists(&self.key) {
-            Ok(Frame::Integer(1))
-        } else {
-            Ok(Frame::Integer(0))
-        }
+        let counter = self.keys.iter().filter(|k| db.exists(k)).count();
+        Ok(Frame::Integer(counter as i64))
     }
 }
