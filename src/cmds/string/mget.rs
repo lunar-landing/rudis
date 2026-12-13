@@ -9,6 +9,11 @@ impl Mget {
     pub fn parse_from_frame(frame: Frame) -> Result<Self, Error> {
         let args = frame.get_args_from_index(1);
 
+        // 对齐 redis：MGET 至少需要一个 key（arity -2）
+        if args.is_empty() {
+            return Err(Error::msg("ERR wrong number of arguments for 'mget' command"));
+        }
+
         Ok(Mget { keys: args })
     }
 

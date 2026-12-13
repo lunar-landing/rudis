@@ -40,7 +40,8 @@ impl Hgetall {
                     }
                 }
             },
-            None => Ok(Frame::Null),
+            // 对齐 Redis：缺键回空数组 *0，而非 nil $-1
+            None => Ok(Frame::Array(vec![])),
         }
     }
 }

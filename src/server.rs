@@ -366,6 +366,29 @@ impl Handler {
                 if self.session.is_in_transaction() {
                     let command_name = frame.get_arg(0).unwrap_or_default().to_uppercase();
                     if command_name != "EXEC" && command_name != "DISCARD" {
+                        // 嵌套 MULTI：仅拒绝不入队、不置脏（对齐 redis：事务继续，EXEC 照常执行）
+                        if command_name == "MULTI" {
+                            self.session.connection.write_bytes(Frame::Error("ERR MULTI calls can not be nested".to_string()).as_bytes()).await;
+                            continue;
+                        }
+                        // 入队期校验（redis 第一道闸）：解析失败或未知命令 → 立即报错 + 置脏，不入队
+                        match Command::parse_from_frame(frame_copy.clone()) {
+                            Ok(Command::Unknown(unknown)) => {
+                                self.session.mark_transaction_dirty();
+                                let err_frame = match unknown.apply() {
+                                    Ok(f) => f,
+                                    Err(e) => Frame::Error(e.to_string()),
+                                };
+                                self.session.connection.write_bytes(err_frame.as_bytes()).await;
+                                continue;
+                            }
+                            Err(e) => {
+                                self.session.mark_transaction_dirty();
+                                self.session.connection.write_bytes(Frame::Error(e.to_string()).as_bytes()).await;
+                                continue;
+                            }
+                            Ok(_) => {} // 合法命令，落到正常入队
+                        }
                         self.session.add_transaction_frame(frame_copy);
                         self.session.connection.write_bytes(Frame::SimpleString("QUEUED".to_string()).as_bytes()).await;
                         continue;
@@ -449,6 +472,13 @@ impl Handler {
 
         if !self.session.is_in_transaction() {
             return Ok(Frame::Error("ERR EXEC without MULTI".to_string()));
+        }
+
+        // 对齐 redis 第二道闸：入队期收过坏命令 → EXECABORT 整体丢弃，一条不执行。
+        // redis 此路径调 discardTransaction（事务态清除），复用 clear_transaction() 保持一致
+        if self.session.is_transaction_dirty() {
+            self.session.clear_transaction();
+            return Ok(Frame::Error("EXECABORT Transaction discarded because of previous errors.".to_string()));
         }
 
         let transaction_frames = self.session.get_transaction_frames().clone();
