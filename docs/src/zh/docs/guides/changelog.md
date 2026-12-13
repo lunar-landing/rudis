@@ -17,6 +17,9 @@ next: false
 
 ### 2026-12-13
 
+- **cargo test 测试服 web 端口隔离** —— cargo test 拉起测试服只传 --port，内嵌 Web UI 恒绑默认端口 7379：本机有实例在跑即冲突（os error 10048），bind panic 又被 Stdio::null() 吞掉，测试框架只报「5 秒内启动失败」——整套 26/26 全红，看起来像产品级回归。现测试服补隔离 --webport 17379，stderr 落 target/test-server-stderr.log 便于诊断；全套件在有实例并行的机器上恢复全绿
+- **RENAME/RENAMENX 随键搬迁 TTL** —— 过期时间独立成表，RENAME 只搬值：源键 TTL 静默丢失（不随键转移）、目标键残留旧 TTL（Redis 语义=目标被整体替换）、RENAME k k 甚至把 TTL 清成 -1 使键变永久——三个方向都与 Redis 键生命周期语义相反。现改为搬移前先摘源键过期记录、清除目标旧记录、再把记录挂到新键名下（对齐 renameGenericCommand）；RENAMENX 同构处理
+- **容器删空即删键（幽灵空键清除）** —— Redis 对聚合类型（hash/set/zset/geo/list）删空即删键；rudis 把空容器留在键空间成为幽灵键：HDEL 删最后字段 / SREM 删最后成员 / ZREM / LPOP/RPOP 弹空 / SPOP 弹空 / SMOVE 搬空源 / LREM 清空 / LTRIM 裁到空区间后 EXISTS 仍=1——「键存在」不再等于「键有数据」，名字被占（同名重设吃 WRONGTYPE）、内存不回收。九处命令点现统一在容器删空后删键（走 db.remove 同步清过期登记）；回复语义（计数/弹出值）不变
 - **事务队列期校验 + EXECABORT 脏闸** —— MULTI 此前对入队帧盲目照单全收（不解析）：参数个数错误的命令乃至未知命令都回 +QUEUED，EXEC 时照常执行剩余命令、回 [错误, OK] 混杂数组且好命令照常写入——破坏 Redis 事务「全或无」契约（按 Redis 语义写的转账事务，在 rudis 上可能出现一方扣款失败、另一方照常入账的部分写入）。嵌套 MULTI 同样入队成功、到 EXEC 才在结果数组里报错。现对齐真实 Redis 5.0.14 实测行为：入队期先解析——解析失败与未知命令当场报错（不再 QUEUED）并置会话脏标记；嵌套 MULTI 入队口拒绝且不置脏（事务继续）；脏标记下 EXEC 整体丢弃队列回 `-EXECABORT Transaction discarded because of previous errors.` 并清除事务态（随后再 EXEC 回 ERR EXEC without MULTI，与 Redis 一致）；WRONGTYPE 类键级错误保持执行期逐条报错、不置脏。六类场景对照真实 redis-server 逐字验证通过（`f71bb5e`）
 - **HGETALL 缺键回复形状修复** —— `HGETALL nope` 此前回 nil（$-1）；Redis 把缺键当空哈希回空数组（*0）——集合读语义下缺键与空容器不可区分。现改回空数组，按 RESP 严格反序列化为 map 的客户端不再踩 null 路径；WebUI 哈希详情接口在「列表后键过期」竞态下也不再 500（`f71bb5e`）
 - **GETRANGE 缺键回复形状修复** —— `GETRANGE nope 0 -1` 此前回 nil（$-1）；Redis 回空串（$0）——范围读里缺键与空值不可区分（不同于 GET 这类 nil 有意义的标量读）。现改回空 bulk 串（`f71bb5e`）
