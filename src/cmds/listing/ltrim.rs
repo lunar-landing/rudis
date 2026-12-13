@@ -37,6 +37,7 @@ impl Ltrim {
     }
 
     pub fn apply(self, db: &mut Db) -> Result<Frame, Error> {
+        let mut now_empty = false;
         match db.get_mut(&self.key) {
             Some(structure) => {
                 match structure {
@@ -76,15 +77,20 @@ impl Ltrim {
                             }
                         }
 
-                        Ok(Frame::SimpleString("OK".to_string()))
+                        now_empty = list.is_empty();
                     },
                     _ => {
                         let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
-                        Ok(Frame::Error(f.to_string()))
+                        return Ok(Frame::Error(f.to_string()));
                     }
                 }
             },
-            None => Ok(Frame::SimpleString("OK".to_string())),
+            None => {}
         }
+        // B19 对齐 redis：LTRIM 裁到空列表后键消亡（无效区间 = 清空）
+        if now_empty {
+            db.remove(&self.key);
+        }
+        Ok(Frame::SimpleString("OK".to_string()))
     }
 }

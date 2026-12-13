@@ -30,13 +30,13 @@ impl Spop {
     }
 
     pub fn apply(self, db: &mut Db) -> Result<Frame, Error> {
+        let mut result = Frame::Null;
+        let mut now_empty = false;
         match db.records.get_mut(&self.key) {
             Some(structure) => {
                 match structure {
                     Structure::Set(set) => {
-                        if set.is_empty() {
-                            Ok(Frame::Null)
-                        } else {
+                        if !set.is_empty() {
                             let pop_count = self.count.unwrap_or(1);
                             let mut popped_members = Vec::new();
                             for _ in 0..pop_count {
@@ -47,22 +47,26 @@ impl Spop {
                                     break;
                                 }
                             }
-                            if pop_count == 1 {
-                                Ok(popped_members.pop().unwrap_or(Frame::Null))
+                            now_empty = set.is_empty();
+                            result = if pop_count == 1 {
+                                popped_members.pop().unwrap_or(Frame::Null)
                             } else {
-                                Ok(Frame::Array(popped_members))
-                            }
+                                Frame::Array(popped_members)
+                            };
                         }
                     },
                     _ => {
                         let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
-                        Ok(Frame::Error(f.to_string()))
+                        return Ok(Frame::Error(f.to_string()));
                     }
                 }
             },
-            None => {
-                Ok(Frame::Null)
-            }
+            None => {}
         }
+        // B19 对齐 redis：SPOP 弹空后键消亡
+        if now_empty {
+            db.remove(&self.key);
+        }
+        Ok(result)
     }
 }

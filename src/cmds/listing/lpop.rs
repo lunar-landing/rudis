@@ -21,26 +21,32 @@ impl Lpop {
     }
 
     pub fn apply(self, db: &mut Db) -> Result<Frame, Error> {
+        let mut popped = None;
+        let mut now_empty = false;
         match db.get_mut(&self.key) {
             Some(structure) => {
                 match structure {
                     Structure::List(list) => {
-                        if list.is_empty() {
-                            Ok(Frame::Null)
-                        } else {
-                            let value = list.remove(0); // 移除列表的第一个元素
-                            Ok(Frame::BulkString(value))
+                        if !list.is_empty() {
+                            popped = Some(list.remove(0));
+                            now_empty = list.is_empty();
                         }
                     },
                     _ => {
                         let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
-                        Ok(Frame::Error(f.to_string()))
+                        return Ok(Frame::Error(f.to_string()));
                     }
                 }
             },
-            None => {
-                Ok(Frame::Null)
-            }
+            None => {}
+        }
+        // B19 对齐 redis：列表弹空后键消亡
+        if now_empty {
+            db.remove(&self.key);
+        }
+        match popped {
+            Some(v) => Ok(Frame::BulkString(v)),
+            None => Ok(Frame::Null),
         }
     }
 }

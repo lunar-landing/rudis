@@ -8,9 +8,11 @@ mod tests {
     use redis::{Client, Commands, Connection};
 
     const TEST_PORT: &str = "16379";
+    // B12: WebUI 端口也要隔离——rudis 启动连带 WebUI，默认 7379 会撞本机已运行的实例
+    const TEST_WEBPORT: &str = "17379";
     static SERVER: Mutex<Option<Child>> = Mutex::new(None);
 
-    /// 自动启动测试专用的 rudis-server 子进程（端口 16379），仅首次调用时启动
+    /// 自动启动测试专用的 rudis-server 子进程（RESP 16379 / WebUI 17379），仅首次调用时启动
     fn ensure_server_started() {
         let mut guard = SERVER.lock().unwrap();
         if guard.is_some() {
@@ -26,9 +28,18 @@ mod tests {
                 p.to_string_lossy().to_string()
             });
 
-        let mut child = Command::new(&server_path).arg("--port").arg(TEST_PORT).arg("--loglevel").arg("error")
+        // stderr 落文件而非吞掉：服务起不来时日志里直接可见真因
+        let stderr_log = std::fs::OpenOptions::new()
+            .create(true).write(true).truncate(true)
+            .open("target/test-server-stderr.log")
+            .expect("failed to open target/test-server-stderr.log");
+
+        let mut child = Command::new(&server_path)
+            .arg("--port").arg(TEST_PORT)
+            .arg("--webport").arg(TEST_WEBPORT)
+            .arg("--loglevel").arg("error")
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::from(stderr_log))
             .spawn()
             .unwrap_or_else(|e| panic!("Failed to start test server at {}: {}", server_path, e));
 

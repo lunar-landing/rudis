@@ -29,21 +29,28 @@ impl Lrem {
     }
 
     pub fn apply(self, db: &mut Db) -> Result<Frame, Error> {
-        match db.get_mut(&self.key) {
+        let mut now_empty = false;
+        let removed_count = match db.get_mut(&self.key) {
             Some(structure) => {
                 match structure {
                     Structure::List(list) => {
                         let removed_count = self.remove_elements(list);
-                        Ok(Frame::Integer(removed_count))
+                        now_empty = list.is_empty();
+                        removed_count
                     },
                     _ => {
                         let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
-                        Ok(Frame::Error(f.to_string()))
+                        return Ok(Frame::Error(f.to_string()));
                     }
                 }
             },
-            None => Ok(Frame::Integer(0)), // 列表不存在时返回 0
+            None => 0, // 列表不存在时返回 0
+        };
+        // B19 对齐 redis：LREM 清空列表后键消亡
+        if now_empty {
+            db.remove(&self.key);
         }
+        Ok(Frame::Integer(removed_count))
     }
 
     /// 根据 count 的值移除列表中与 value 相等的元素
