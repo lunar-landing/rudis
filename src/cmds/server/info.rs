@@ -47,7 +47,7 @@ impl Info {
         // Server section
         if show_server {
             info.push_str("# Server\r\n");
-            info.push_str("redis_version:0.1.0\r\n");
+            info.push_str(&format!("redis_version:{}\r\n", env!("CARGO_PKG_VERSION")));
             info.push_str("redis_git_sha1:00000000\r\n");
             info.push_str("redis_git_dirty:0\r\n");
             info.push_str("redis_build_id:unknown\r\n");
@@ -56,7 +56,7 @@ impl Info {
             info.push_str("arch_bits:64\r\n");
             info.push_str("multiplexing_api:unknown\r\n");
             info.push_str("gcc_version:0.0.0\r\n");
-            info.push_str("process_id:0\r\n");
+            info.push_str(&format!("process_id:{}\r\n", std::process::id()));
             
             // Calculate uptime
             if let Ok(startup_time) = SystemTime::now().duration_since(UNIX_EPOCH) {
