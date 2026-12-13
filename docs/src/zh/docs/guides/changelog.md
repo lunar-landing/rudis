@@ -15,6 +15,13 @@ next: false
 
 以下为本仓库（lunarlanding/rudis）在 v0.4.0 基础上的维护性修复与调整，按时间倒序。
 
+### 2026-12-13
+
+- **事务队列期校验 + EXECABORT 脏闸** —— MULTI 此前对入队帧盲目照单全收（不解析）：参数个数错误的命令乃至未知命令都回 +QUEUED，EXEC 时照常执行剩余命令、回 [错误, OK] 混杂数组且好命令照常写入——破坏 Redis 事务「全或无」契约（按 Redis 语义写的转账事务，在 rudis 上可能出现一方扣款失败、另一方照常入账的部分写入）。嵌套 MULTI 同样入队成功、到 EXEC 才在结果数组里报错。现对齐真实 Redis 5.0.14 实测行为：入队期先解析——解析失败与未知命令当场报错（不再 QUEUED）并置会话脏标记；嵌套 MULTI 入队口拒绝且不置脏（事务继续）；脏标记下 EXEC 整体丢弃队列回 `-EXECABORT Transaction discarded because of previous errors.` 并清除事务态（随后再 EXEC 回 ERR EXEC without MULTI，与 Redis 一致）；WRONGTYPE 类键级错误保持执行期逐条报错、不置脏。六类场景对照真实 redis-server 逐字验证通过（`f71bb5e`）
+- **HGETALL 缺键回复形状修复** —— `HGETALL nope` 此前回 nil（$-1）；Redis 把缺键当空哈希回空数组（*0）——集合读语义下缺键与空容器不可区分。现改回空数组，按 RESP 严格反序列化为 map 的客户端不再踩 null 路径；WebUI 哈希详情接口在「列表后键过期」竞态下也不再 500（`f71bb5e`）
+- **GETRANGE 缺键回复形状修复** —— `GETRANGE nope 0 -1` 此前回 nil（$-1）；Redis 回空串（$0）——范围读里缺键与空值不可区分（不同于 GET 这类 nil 有意义的标量读）。现改回空 bulk 串（`f71bb5e`）
+- **MGET 参数个数校验补齐** —— 裸 `MGET`（零键）此前回空数组，读起来像「这些键都不存在」，会掩盖调用方 bug（如意外为空的键列表）。现对齐 Redis 回 `ERR wrong number of arguments for 'mget' command`；MULTI 内的非法调用被新事务闸在入队期拒绝（EXECABORT），与 Redis 一致（`f71bb5e`）
+
 ### 2026-12-12
 
 - **ZADD 支持 NX/XX/CH/INCR 选项** —— ZADD 此前不支持任何选项：解析层把选项当 score 位置解析，`ZADD z NX 1 a` 报 wrong number of arguments。现对齐 Redis 5 zaddGenericCommand：选项段大小写不敏感，NX=仅新增（已存在跳过）、XX=仅更新（不存在跳过）、CH=返回值口径改为新增+修改数（同分更新不计）、INCR=增量模式（返回加后的新分数，NX+已存在/XX+不存在回 null bulk）；NX 与 XX 同用报错，INCR 仅支持单对（`3ad6c5c`）
