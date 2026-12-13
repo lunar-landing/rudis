@@ -15,6 +15,11 @@ next: false
 
 以下为本仓库（lunarlanding/rudis）在 v0.4.0 基础上的维护性修复与调整，按时间倒序。
 
+### 2026-12-14
+
+- **INFO 回归真实版本号与进程 PID** —— `INFO server` 一直报硬编码的 `redis_version:0.1.0`（早期占位被冻结，而启动横幅一直正确读 `CARGO_PKG_VERSION`——同一个二进制自报两个版本）和硬编码的 `process_id:0`（PID 0 在 Windows 是系统空闲进程、Linux 是内核调度器，定义上不可能是 rudis 进程）。现 redis_version 改用编译期 `env!(CARGO_PKG_VERSION)`（此后版本 bump 自动跟进），process_id 读真实 OS pid；运行时探针断言 INFO 输出与 Cargo.toml 版本、进程实际 PID 逐字一致；全量回归 47/47 绿（`342fb73`）
+- **发行包补齐 WebUI static 目录** —— build-release.ps1 此前只复制二进制与 rudis.conf，而 WebUI 页面从工作目录下的 `static/` 文件夹现读（`ServeDir::new("static")`）——历次发行 zip 的管理界面打开即 404，且无任何报错提示原因（仓库内提交的 0.4.0 包正带此缺陷；Docker 未中招是因为 Dockerfile 单独 COPY 了 static）。三个平台段（MSVC/GNU/musl）现统一递归复制 static；以真实二进制/配置/静态文件做打包模拟，断言产物 zip 含 exe + conf + static 三件齐全（`a907eff`）
+
 ### 2026-12-13
 
 - **cargo test 测试服 web 端口隔离** —— cargo test 拉起测试服只传 --port，内嵌 Web UI 恒绑默认端口 7379：本机有实例在跑即冲突（os error 10048），bind panic 又被 Stdio::null() 吞掉，测试框架只报「5 秒内启动失败」——整套 26/26 全红，看起来像产品级回归。现测试服补隔离 --webport 17379，stderr 落 target/test-server-stderr.log 便于诊断；全套件在有实例并行的机器上恢复全绿

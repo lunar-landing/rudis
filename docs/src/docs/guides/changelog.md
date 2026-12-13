@@ -15,6 +15,11 @@ Changelogs of all Rudis stable releases, which are also available [on GitHub](ht
 
 The following maintenance fixes and adjustments were applied on top of v0.4.0 in this repository (lunarlanding/rudis), newest first.
 
+### 2026-12-14
+
+- **INFO reports the real version and process ID** —— `INFO server` had been reporting a hardcoded `redis_version:0.1.0` (frozen since early development, while the startup banner correctly used `CARGO_PKG_VERSION` — one binary, two self-reported versions) and a hardcoded `process_id:0`, a value that cannot belong to any rudis process (PID 0 is the OS idle process on Windows and the kernel scheduler on Linux). Now redis_version is compiled in via `env!(CARGO_PKG_VERSION)` so future version bumps propagate automatically, and process_id reads the real OS pid; runtime probes assert INFO output matches Cargo.toml and the spawned process's actual PID exactly; full suite stays green (`342fb73`)
+- **Release packages now include the WebUI static directory** —— build-release.ps1 only copied the binary and rudis.conf, but the WebUI serves its pages from a `static/` folder resolved against the working directory (`ServeDir::new("static")`) — every released zip therefore shipped a management UI that 404s on open, with no error hinting at the cause (the committed 0.4.0 packages contain exactly this defect; Docker was unaffected because its Dockerfile copies static). All three platform sections (MSVC/GNU/musl) now copy `static/` recursively; a packaging simulation with the real binary, config and static files asserts the produced zip contains exe + conf + all three static files (`a907eff`)
+
 ### 2026-12-13
 
 - **cargo test server web-port isolation** —— The cargo test harness spawned its rudis-server with only `--port`, so the embedded web UI always bound its default port 7379; on any machine with a running instance this collided (os error 10048), the bind panic was hidden by `Stdio::null()`, and the test framework only surfaced "failed to start within 5 seconds" — the whole suite read 26 failed / 0 passed and looked like a product-wide regression. The spawned server now takes an isolated `--webport 17379` and its stderr is redirected to `target/test-server-stderr.log` for diagnosis; the full suite runs green next to live instances
