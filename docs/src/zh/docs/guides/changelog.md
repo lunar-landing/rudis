@@ -19,6 +19,8 @@ next: false
 
 - **INFO 回归真实版本号与进程 PID** —— `INFO server` 一直报硬编码的 `redis_version:0.1.0`（早期占位被冻结，而启动横幅一直正确读 `CARGO_PKG_VERSION`——同一个二进制自报两个版本）和硬编码的 `process_id:0`（PID 0 在 Windows 是系统空闲进程、Linux 是内核调度器，定义上不可能是 rudis 进程）。现 redis_version 改用编译期 `env!(CARGO_PKG_VERSION)`（此后版本 bump 自动跟进），process_id 读真实 OS pid；运行时探针断言 INFO 输出与 Cargo.toml 版本、进程实际 PID 逐字一致；全量回归 47/47 绿（`342fb73`）
 - **发行包补齐 WebUI static 目录** —— build-release.ps1 此前只复制二进制与 rudis.conf，而 WebUI 页面从工作目录下的 `static/` 文件夹现读（`ServeDir::new("static")`）——历次发行 zip 的管理界面打开即 404，且无任何报错提示原因（仓库内提交的 0.4.0 包正带此缺陷；Docker 未中招是因为 Dockerfile 单独 COPY 了 static）。三个平台段（MSVC/GNU/musl）现统一递归复制 static；以真实二进制/配置/静态文件做打包模拟，断言产物 zip 含 exe + conf + static 三件齐全（`a907eff`）
+- **命令执行 Err 回帧兜底** —— 命令执行返回 Err 时 handler 只往 stdout `println!` 一行——文案还是错的「Failed to receive」——从不给客户端回任何帧，同步 RESP 客户端会为一条永远不来的回复永久挂死；而紧邻上方的解析错误路径本就正确回帧，且今日所有命令面都到不了这个分支（各错误门都转带内帧），这也是那行敷衍 println 能存活至今的原因。现 Err 分支改 `log::error!` 记录细节并回通用 `ERR internal error`——细节留日志，调试串不漏进协议（`c2779c6`）
+- **ZADD / ZINCRBY / ZUNIONSTORE 拒绝 nan 分数** —— `parse::<f64>` 能直接解析 "nan"，而 NaN 分数与任何值比较均为 false（IEEE754 无序性），入跳表即毒化：`ZADD z nan g` 投毒看似无害（`:1`、ZSCORE 回 "NaN"），随后向同一集合任意一笔插入即击杀 DB actor、实例僵尸化直到重启（修前实测复现：`-RecvError(())` 以 RESP 错误帧泄漏）。三扇入口门现于解析期拒绝 NaN，复用 redis 自家错误文案——ZADD score、ZINCRBY increment、ZUNION/ZINTER 权重；±inf 仍是合法分数（探针实测安全）。修后探针重放：三门全部干净回错、投毒不可构造、实例全程健康（`e3f9077`）
 
 ### 2026-12-13
 
