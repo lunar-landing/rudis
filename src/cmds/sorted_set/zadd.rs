@@ -64,6 +64,12 @@ impl Zadd {
                 return Err(Error::msg("ERR wrong number of arguments for 'zadd' command"));
             }
             let score = chunk[0].parse::<f64>().map_err(|_| Error::msg("ERR value is not a valid float"))?;
+            // B15: nan 与任何值比较均为 false（IEEE754 无序性），入表即毒化跳表——
+            // 投毒后任意一笔插入实测触发 DB actor 死亡（-RecvError(())）。
+            // redis 对 score 同样拒绝 nan（同文案）；±inf 是合法分数且实测安全，保留。
+            if score.is_nan() {
+                return Err(Error::msg("ERR value is not a valid float"));
+            }
             let member = chunk[1].to_string();
             members.push((score, member));
         }

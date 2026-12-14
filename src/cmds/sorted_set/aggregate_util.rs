@@ -51,6 +51,10 @@ pub fn parse_store_options(tail: &[&str], num_keys: usize) -> Result<(Vec<f64>, 
                 for j in 0..num_keys {
                     let w = tail[i + 1 + j].parse::<f64>()
                         .map_err(|_| Error::msg("ERR weight value is not a float"))?;
+                    // B15: nan 权重会把目标集合分数乘成 NaN 入跳表
+                    if w.is_nan() {
+                        return Err(Error::msg("ERR weight value is not a float"));
+                    }
                     ws.push(w);
                 }
                 weights = ws;

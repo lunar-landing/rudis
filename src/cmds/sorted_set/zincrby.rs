@@ -18,6 +18,10 @@ impl Zincrby {
         
         let key = args[1].to_string(); // 键
         let increment = args[2].parse::<f64>().map_err(|_| Error::msg("ERR value is not a valid float"))?;
+        // B15: nan 增量使成员分数变为 NaN（旧分+NaN=NaN）——实测该门表现为连接挂死无回复
+        if increment.is_nan() {
+            return Err(Error::msg("ERR value is not a valid float"));
+        }
         let member = args[3].to_string(); // 成员
         
         Ok(Zincrby { key, increment, member })
