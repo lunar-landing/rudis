@@ -435,7 +435,8 @@ impl Handler {
                         }
                     }
                     Err(e) => {
-                        println!("Failed to receive; err = {:?}", e);
+                        log::error!("Failed to execute command; err = {:?}", e);
+                        self.session.connection.write_bytes(Frame::Error("ERR internal error".to_string()).as_bytes()).await;
                     }
                 }
             }
