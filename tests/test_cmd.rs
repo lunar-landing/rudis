@@ -49,6 +49,11 @@ mod tests {
             sleep(Duration::from_millis(100));
             if let Ok(client) = Client::open(url.as_str()) {
                 if client.get_connection().is_ok() {
+                    // 防挂错实例：孤儿测试服占着端口时，本轮子进程会 bind 失败而退出，
+                    // 连接却依然成功（连到的是孤儿）。子进程已死=测的是别人的实例，结果会被污染
+                    if let Ok(Some(_)) = child.try_wait() {
+                        panic!("端口 {} 已被其他 rudis 实例（很可能是上一轮孤儿）占用，测试将跑在错误实例上；请清理孤儿进程后重跑", TEST_PORT);
+                    }
                     *guard = Some(child);
                     return;
                 }
@@ -508,5 +513,422 @@ mod tests {
         let pttl_result: i32 = con.pttl("expire-key").unwrap();
         // PTTL 应该在 9000 到 10000 毫秒之间
         assert!(pttl_result >= 9000 && pttl_result <= 10000);
+    }
+
+    // ============ 以下用例对应 changelog「维护更新」各日期节的修复项 ============
+
+    /// 测试服务器子进程的真实 PID（供 INFO process_id 断言用）
+    fn server_pid() -> u32 {
+        ensure_server_started();
+        SERVER.lock().unwrap().as_ref().map(|c| c.id()).unwrap_or(0)
+    }
+
+    /// changelog 2026-12-14：INFO 回归真实版本号与进程 PID
+    /// redis_version 必须等于本 crate 版本（env! 编译期注入），process_id 必须等于
+    /// 测试服务器子进程的 OS 真实 PID（修复前恒报 0.1.0 / 0）
+    #[test]
+    fn test_info_reports_real_version_and_pid() {
+        let mut con = setup();
+        let info: String = redis::cmd("INFO").arg("server").query(&mut con).unwrap();
+
+        let mut version = String::new();
+        let mut pid = String::new();
+        for line in info.lines() {
+            if let Some(v) = line.strip_prefix("redis_version:") {
+                version = v.to_string();
+            }
+            if let Some(p) = line.strip_prefix("process_id:") {
+                pid = p.to_string();
+            }
+        }
+
+        assert_eq!(version, env!("CARGO_PKG_VERSION"), "redis_version 应与 Cargo.toml 版本一致");
+        assert_ne!(pid, "0", "process_id 不应再是硬编码 0");
+        assert_eq!(pid, server_pid().to_string(), "process_id 应等于服务器子进程的真实 OS PID");
+    }
+
+    /// changelog 2026-12-13：RENAME/RENAMENX 随键搬迁 TTL（含 12-12 的 RENAME 错误回复）
+    #[test]
+    fn test_rename_moves_ttl() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-rn-a").arg("chg-rn-b").arg("chg-rn-c").arg("chg-rn-d").arg("chg-rn-same").query(&mut con).unwrap();
+
+        // ① TTL 随键整体搬家
+        let _: () = con.set("chg-rn-a", "v").unwrap();
+        let _: () = con.expire("chg-rn-a", 100).unwrap();
+        let _: () = con.rename("chg-rn-a", "chg-rn-b").unwrap();
+        let ttl_b: i64 = con.ttl("chg-rn-b").unwrap();
+        assert!(ttl_b > 90 && ttl_b <= 100, "目标键应继承源键 TTL（实测 {}）", ttl_b);
+        let ttl_old: i64 = con.ttl("chg-rn-a").unwrap();
+        assert_eq!(ttl_old, -2, "源键应已消亡");
+
+        // ② 同键 RENAME 保持 TTL（修前会被清成 -1 变永久）
+        let _: () = con.set("chg-rn-same", "v").unwrap();
+        let _: () = con.expire("chg-rn-same", 100).unwrap();
+        let _: () = con.rename("chg-rn-same", "chg-rn-same").unwrap();
+        let ttl_same: i64 = con.ttl("chg-rn-same").unwrap();
+        assert!(ttl_same > 90 && ttl_same <= 100, "同键 RENAME 后 TTL 不应丢失（实测 {}）", ttl_same);
+
+        // ③ RENAMENX 目标已存在：拒绝移动，两侧原样
+        let _: () = con.set("chg-rn-c", "v").unwrap();
+        let _: () = con.set("chg-rn-d", "w").unwrap();
+        let _: () = con.expire("chg-rn-c", 100).unwrap();
+        let renamenx: i64 = redis::cmd("RENAMENX").arg("chg-rn-c").arg("chg-rn-d").query(&mut con).unwrap();
+        assert_eq!(renamenx, 0, "目标存在时 RENAMENX 应返回 0");
+        let ttl_c: i64 = con.ttl("chg-rn-c").unwrap();
+        assert!(ttl_c > 90 && ttl_c <= 100, "拒绝移动后源键 TTL 应原样保留");
+
+        // ④ 缺键错误回复（12-12：RENAME error reply fixed）
+        let err = redis::cmd("RENAME").arg("chg-rn-nope1").arg("chg-rn-nope2")
+            .query::<String>(&mut con).unwrap_err();
+        assert!(format!("{}", err).contains("no such key"), "实际错误: {}", err);
+    }
+
+    /// changelog 2026-12-13：容器删空即删键（幽灵空键清除）
+    /// 覆盖 B19 修复的九处命令点中的全部七个命令族
+    #[test]
+    fn test_empty_container_deletes_key() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-gh").arg("chg-gs").arg("chg-gl").arg("chg-gz").arg("chg-gs1").arg("chg-gs2").arg("chg-gl2").arg("chg-gl3").query(&mut con).unwrap();
+
+        // hash：HDEL 删最后字段
+        let _: () = con.hset("chg-gh", "f", "v").unwrap();
+        let hd: i64 = con.hdel("chg-gh", "f").unwrap();
+        assert_eq!(hd, 1);
+        let ex: bool = con.exists("chg-gh").unwrap();
+        assert_eq!(ex, false, "hash 删空后键应消亡");
+
+        // set：SREM 删最后成员
+        let _: () = con.sadd("chg-gs", "m").unwrap();
+        let sr: i64 = con.srem("chg-gs", "m").unwrap();
+        assert_eq!(sr, 1);
+        let ex: bool = con.exists("chg-gs").unwrap();
+        assert_eq!(ex, false, "set 删空后键应消亡");
+
+        // list：LPOP 弹空
+        let _: () = con.rpush("chg-gl", &["a"]).unwrap();
+        let lp: Option<String> = con.lpop("chg-gl", None).unwrap();
+        assert_eq!(lp, Some("a".to_string()));
+        let ex: bool = con.exists("chg-gl").unwrap();
+        assert_eq!(ex, false, "list 弹空后键应消亡");
+
+        // zset：ZREM 删最后成员
+        let _: () = con.zadd("chg-gz", "m", 1.0).unwrap();
+        let zr: i64 = con.zrem("chg-gz", "m").unwrap();
+        assert_eq!(zr, 1);
+        let ex: bool = con.exists("chg-gz").unwrap();
+        assert_eq!(ex, false, "zset 删空后键应消亡");
+
+        // SMOVE 搬空源
+        let _: () = con.sadd("chg-gs1", "a").unwrap();
+        let _: () = con.sadd("chg-gs2", "b").unwrap();
+        let mv: bool = con.smove("chg-gs1", "chg-gs2", "a").unwrap();
+        assert!(mv);
+        let ex: bool = con.exists("chg-gs1").unwrap();
+        assert_eq!(ex, false, "SMOVE 搬空后源键应消亡");
+
+        // LREM 清空
+        let _: () = con.rpush("chg-gl2", &["a", "b"]).unwrap();
+        let r1: i64 = con.lrem("chg-gl2", 0, "a").unwrap();
+        let r2: i64 = con.lrem("chg-gl2", 0, "b").unwrap();
+        assert_eq!(r1 + r2, 2);
+        let ex: bool = con.exists("chg-gl2").unwrap();
+        assert_eq!(ex, false, "LREM 清空后键应消亡");
+
+        // LTRIM 裁到空区间
+        let _: () = con.rpush("chg-gl3", &["a", "b"]).unwrap();
+        let _: () = con.ltrim("chg-gl3", 5, 10).unwrap();
+        let ex: bool = con.exists("chg-gl3").unwrap();
+        assert_eq!(ex, false, "LTRIM 裁空后键应消亡");
+    }
+
+    /// changelog 2026-12-13：事务队列期校验——坏命令当场报错并置脏，EXEC 整体 EXECABORT
+    #[test]
+    fn test_transaction_dirty_gate() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-txn-k").query(&mut con).unwrap();
+
+        let _: () = redis::cmd("MULTI").query(&mut con).unwrap();
+        // 参数个数错误的命令：入队期当场报错（修前回 +QUEUED）
+        let err = redis::cmd("SET").arg("chg-txn-k").query::<String>(&mut con).unwrap_err();
+        assert!(format!("{}", err).contains("wrong number of arguments"), "入队期应立即报错: {}", err);
+        // 未知命令：同样当场报错
+        let err2 = redis::cmd("NOSUCHCMD").arg("x").query::<String>(&mut con).unwrap_err();
+        assert!(!format!("{}", err2).is_empty(), "未知命令入队期应立即报错");
+
+        // 脏闸：EXEC 整体 EXECABORT（修前是 [err, OK] 部分执行）
+        // redis-rs 会把 EXECABORT 类回复解析为专门的 ExecAbort 错误类型，文案为
+        // "ExecAbort: Transaction discarded because of previous errors."
+        let err3 = redis::cmd("EXEC").query::<Vec<String>>(&mut con).unwrap_err();
+        let msg3 = format!("{}", err3);
+        assert!(
+            msg3.contains("Transaction discarded because of previous errors") || msg3.contains("EXECABORT"),
+            "EXEC 应回 EXECABORT: {}", msg3
+        );
+
+        // 全或无：坏事务里的好命令不得偷跑写入
+        let val: Option<String> = con.get("chg-txn-k").unwrap();
+        assert_eq!(val, None, "EXECABORT 后键不应存在");
+
+        // 事务态已清除：再 EXEC 回 ERR EXEC without MULTI
+        let err4 = redis::cmd("EXEC").query::<Vec<String>>(&mut con).unwrap_err();
+        assert!(format!("{}", err4).contains("EXEC without MULTI"), "实际错误: {}", err4);
+    }
+
+    /// changelog 2026-12-13 + 12-11：嵌套 MULTI 入队口拒绝不置脏，事务继续可用
+    #[test]
+    fn test_transaction_nested_rejected_then_ok() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-txn-ok").query(&mut con).unwrap();
+
+        let _: () = redis::cmd("MULTI").query(&mut con).unwrap();
+        // 嵌套 MULTI：当场拒绝（修前被静默入队）
+        let err = redis::cmd("MULTI").query::<String>(&mut con).unwrap_err();
+        assert!(!format!("{}", err).is_empty(), "嵌套 MULTI 应当场拒绝");
+        // 未置脏：正常命令照常排队
+        let queued: String = redis::cmd("SET").arg("chg-txn-ok").arg("v").query(&mut con).unwrap();
+        assert_eq!(queued, "QUEUED");
+        // EXEC 正常执行
+        let exec: Vec<String> = redis::cmd("EXEC").query(&mut con).unwrap();
+        assert_eq!(exec, vec!["OK".to_string()], "EXEC 应只含好命令的回复");
+        let val: Option<String> = con.get("chg-txn-ok").unwrap();
+        assert_eq!(val, Some("v".to_string()));
+    }
+
+    /// changelog 2026-12-13：HGETALL 缺键回空数组（修前回 nil）
+    #[test]
+    fn test_hgetall_missing_key_returns_empty() {
+        let mut con = setup();
+        let map: std::collections::HashMap<String, String> =
+            redis::cmd("HGETALL").arg("chg-missing-hash").query(&mut con).unwrap();
+        assert!(map.is_empty(), "缺键 HGETALL 应回空集合而非 nil");
+    }
+
+    /// changelog 2026-12-13：GETRANGE 缺键回空串（修前回 nil）
+    #[test]
+    fn test_getrange_missing_key_returns_empty_string() {
+        let mut con = setup();
+        let s: String = con.getrange("chg-missing-str", 0, -1).unwrap();
+        assert_eq!(s, "", "缺键 GETRANGE 应回空串而非 nil");
+    }
+
+    /// changelog 2026-12-13：MGET 零参数应报参数错误（修前返回空数组）
+    #[test]
+    fn test_mget_requires_at_least_one_key() {
+        let mut con = setup();
+        let err = redis::cmd("MGET").query::<Vec<String>>(&mut con).unwrap_err();
+        assert!(format!("{}", err).contains("wrong number of arguments"), "实际错误: {}", err);
+    }
+
+    /// changelog 2026-12-12：ZADD 支持 NX/XX/CH/INCR 选项
+    #[test]
+    fn test_zadd_options_nx_xx_ch_incr() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-zx").arg("chg-zn").arg("chg-zc").query(&mut con).unwrap();
+
+        // XX：成员不存在时不新增、不建键
+        let xx: i64 = redis::cmd("ZADD").arg("chg-zx").arg("XX").arg(1).arg("m").query(&mut con).unwrap();
+        assert_eq!(xx, 0, "XX 对不存在的成员应返回 0");
+        let ex: bool = con.exists("chg-zx").unwrap();
+        assert_eq!(ex, false, "XX 不应创建键");
+
+        // NX：成员已存在时不更新
+        let _: () = con.zadd("chg-zn", "a", 1.0).unwrap();
+        let nx: i64 = redis::cmd("ZADD").arg("chg-zn").arg("NX").arg(9).arg("a").query(&mut con).unwrap();
+        assert_eq!(nx, 0, "NX 对已存在成员应返回 0");
+        let score: f64 = con.zscore("chg-zn", "a").unwrap();
+        assert_eq!(score, 1.0, "NX 拒绝后分数不应被更新");
+
+        // CH：更新计数
+        let _: () = con.zadd("chg-zc", "a", 1.0).unwrap();
+        let ch: i64 = redis::cmd("ZADD").arg("chg-zc").arg("CH").arg(3).arg("a").query(&mut con).unwrap();
+        assert_eq!(ch, 1, "CH 选项下更新应计数");
+        let score2: f64 = con.zscore("chg-zc", "a").unwrap();
+        assert_eq!(score2, 3.0);
+
+        // INCR：返回递增后的新分数
+        let incr: String = redis::cmd("ZADD").arg("chg-zc").arg("INCR").arg(2.5).arg("a").query(&mut con).unwrap();
+        let new_score: f64 = incr.parse().unwrap();
+        assert_eq!(new_score, 5.5, "INCR 应回新分数 3+2.5=5.5");
+    }
+
+    /// changelog 2026-12-12：EXISTS 多键计数（含缺键与重复键）
+    #[test]
+    fn test_exists_multiple_keys_count() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-ex-a").arg("chg-ex-b").query(&mut con).unwrap();
+        let _: () = con.set("chg-ex-a", "v").unwrap();
+        let _: () = con.set("chg-ex-b", "v").unwrap();
+
+        // 存在 2 个、缺 1 个 → 2（修前计数错误）
+        let n: i64 = redis::cmd("EXISTS").arg("chg-ex-a").arg("chg-ex-b").arg("chg-ex-none").query(&mut con).unwrap();
+        assert_eq!(n, 2);
+
+        // 重复键按出现次数计数（redis 语义）
+        let dup: i64 = redis::cmd("EXISTS").arg("chg-ex-a").arg("chg-ex-a").query(&mut con).unwrap();
+        assert_eq!(dup, 2);
+    }
+
+    /// changelog 2026-12-12：HSET 多字段语义（修复静默丢数据）
+    #[test]
+    fn test_hset_multiple_fields_no_silent_loss() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-hm").query(&mut con).unwrap();
+        // 一次 HSET 写两个字段：返回新增字段数 2，且两个字段都必须真实写入（修前 f2 静默丢失）
+        let n: i64 = redis::cmd("HSET").arg("chg-hm").arg("f1").arg("v1").arg("f2").arg("v2").query(&mut con).unwrap();
+        assert_eq!(n, 2, "两个新字段的 HSET 应回 2");
+        let v2: String = con.hget("chg-hm", "f2").unwrap();
+        assert_eq!(v2, "v2", "第二个字段必须真实写入（静默丢数据回归）");
+
+        // 混新旧：只计新增
+        let n2: i64 = redis::cmd("HSET").arg("chg-hm").arg("f1").arg("v1b").arg("f3").arg("v3").query(&mut con).unwrap();
+        assert_eq!(n2, 1, "仅 f3 是新字段");
+        let v1: String = con.hget("chg-hm", "f1").unwrap();
+        assert_eq!(v1, "v1b");
+    }
+
+    /// changelog 2026-12-12：PING 无参回 PONG、带参原样回显
+    #[test]
+    fn test_ping_echoes_message() {
+        let mut con = setup();
+        let pong: String = redis::cmd("PING").query(&mut con).unwrap();
+        assert_eq!(pong, "PONG");
+        let echo: String = redis::cmd("PING").arg("hello").query(&mut con).unwrap();
+        assert_eq!(echo, "hello");
+    }
+
+    /// changelog 2026-12-12：INCR 家族溢出报错（修前回绕）
+    #[test]
+    fn test_incr_overflow_error() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-incr-max").query(&mut con).unwrap();
+        let _: () = con.set("chg-incr-max", "9223372036854775807").unwrap();
+        let err = redis::cmd("INCR").arg("chg-incr-max").query::<i64>(&mut con).unwrap_err();
+        assert!(format!("{}", err).to_lowercase().contains("overflow"), "实际错误: {}", err);
+        // 值不得被回绕改写
+        let v: String = con.get("chg-incr-max").unwrap();
+        assert_eq!(v, "9223372036854775807", "溢出错错后原值应保持");
+    }
+
+    /// changelog 2026-12-12：APPEND 对非字符串类型回 WRONGTYPE 类错误
+    #[test]
+    fn test_append_wrongtype_class() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-wt-list").query(&mut con).unwrap();
+        let _: () = con.rpush("chg-wt-list", &["a"]).unwrap();
+        let err = redis::cmd("APPEND").arg("chg-wt-list").arg("x").query::<i64>(&mut con).unwrap_err();
+        assert!(format!("{}", err).contains("WRONGTYPE"), "实际错误: {}", err);
+    }
+
+    /// changelog 2026-12-12：SET/SETEX/PSETEX 拒绝零过期时间
+    #[test]
+    fn test_zero_expire_rejected() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-ze1").arg("chg-ze2").arg("chg-ze3").query(&mut con).unwrap();
+
+        let e1 = redis::cmd("SET").arg("chg-ze1").arg("v").arg("EX").arg(0).query::<String>(&mut con).unwrap_err();
+        assert!(format!("{}", e1).contains("invalid expire time"), "SET EX 0 实际错误: {}", e1);
+
+        let e2 = redis::cmd("SETEX").arg("chg-ze2").arg(0).arg("v").query::<String>(&mut con).unwrap_err();
+        assert!(format!("{}", e2).contains("invalid expire time"), "SETEX 0 实际错误: {}", e2);
+
+        let e3 = redis::cmd("PSETEX").arg("chg-ze3").arg(0).arg("v").query::<String>(&mut con).unwrap_err();
+        assert!(format!("{}", e3).contains("invalid expire time"), "PSETEX 0 实际错误: {}", e3);
+    }
+
+    /// changelog 2026-12-12：SET NX/XX 选项（防止选项被静默吞掉回归）
+    #[test]
+    fn test_set_nx_xx_options() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-nx-k").arg("chg-nx-k2").arg("chg-xx-missing").arg("chg-xx-k").query(&mut con).unwrap();
+
+        // NX：键已存在 → nil，原值保持
+        let _: () = con.set("chg-nx-k", "orig").unwrap();
+        let nx: Option<String> = redis::cmd("SET").arg("chg-nx-k").arg("newv").arg("NX").query(&mut con).unwrap();
+        assert_eq!(nx, None, "NX 对已存在键应回 nil");
+        let v: String = con.get("chg-nx-k").unwrap();
+        assert_eq!(v, "orig", "NX 拒绝后原值不得被覆盖（最狠的修前回归）");
+
+        // NX：键不存在 → OK 写入
+        let nx2: Option<String> = redis::cmd("SET").arg("chg-nx-k2").arg("v").arg("NX").query(&mut con).unwrap();
+        assert_eq!(nx2, Some("OK".to_string()));
+
+        // XX：键不存在 → nil 且不建键
+        let xx: Option<String> = redis::cmd("SET").arg("chg-xx-missing").arg("v").arg("XX").query(&mut con).unwrap();
+        assert_eq!(xx, None, "XX 对不存在的键应回 nil");
+        let ex: bool = con.exists("chg-xx-missing").unwrap();
+        assert_eq!(ex, false, "XX 不应创建键");
+
+        // XX：键已存在 → OK 更新
+        let _: () = con.set("chg-xx-k", "old").unwrap();
+        let xx2: Option<String> = redis::cmd("SET").arg("chg-xx-k").arg("new").arg("XX").query(&mut con).unwrap();
+        assert_eq!(xx2, Some("OK".to_string()));
+        let v2: String = con.get("chg-xx-k").unwrap();
+        assert_eq!(v2, "new");
+    }
+
+    /// changelog 2026-12-12：EXPIRE 家族回复类型（存在=1，缺键=0）
+    #[test]
+    fn test_expire_reply_types() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-exp-k").query(&mut con).unwrap();
+        let _: () = con.set("chg-exp-k", "v").unwrap();
+        let ok: i64 = con.expire("chg-exp-k", 100).unwrap();
+        assert_eq!(ok, 1, "对存在键 EXPIRE 应回 1");
+        let missing: i64 = con.expire("chg-exp-missing", 100).unwrap();
+        assert_eq!(missing, 0, "对缺键 EXPIRE 应回 0");
+    }
+
+    /// B15 修复轮：ZADD 拒绝 nan 分数——投毒-击杀链源头封堵（±inf 合法保留）
+    #[test]
+    fn test_zadd_nan_rejected() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-nan-z").query(&mut con).unwrap();
+
+        let err = redis::cmd("ZADD").arg("chg-nan-z").arg("nan").arg("g").query::<i64>(&mut con).unwrap_err();
+        assert!(format!("{}", err).contains("value is not a valid float"), "实际错误: {}", err);
+        let ex: bool = con.exists("chg-nan-z").unwrap();
+        assert_eq!(ex, false, "nan 被拒后不应创建键");
+
+        // 同门回归：±inf 是 redis 合法分数，必须保留；inf 入表后正常写入不受影响
+        let inf: i64 = redis::cmd("ZADD").arg("chg-nan-z").arg("+inf").arg("i1").query(&mut con).unwrap();
+        assert_eq!(inf, 1, "+inf 是 redis 合法分数，必须保留");
+        let ninf: i64 = redis::cmd("ZADD").arg("chg-nan-z").arg("-inf").arg("i2").query(&mut con).unwrap();
+        assert_eq!(ninf, 1);
+        let ok: i64 = redis::cmd("ZADD").arg("chg-nan-z").arg(1).arg("n1").query(&mut con).unwrap();
+        assert_eq!(ok, 1);
+    }
+
+    /// B15 修复轮：ZINCRBY 拒绝 nan 增量（修前该门表现为连接挂死无回复）
+    #[test]
+    fn test_zincrby_nan_rejected() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-nan-zi").query(&mut con).unwrap();
+
+        let err = redis::cmd("ZINCRBY").arg("chg-nan-zi").arg("nan").arg("m").query::<f64>(&mut con).unwrap_err();
+        assert!(format!("{}", err).contains("value is not a valid float"), "实际错误: {}", err);
+        let ex: bool = con.exists("chg-nan-zi").unwrap();
+        assert_eq!(ex, false, "nan 增量被拒后不应创建键");
+
+        // 正常增量回归
+        let v: f64 = con.zincr("chg-nan-zi", "m", 2.5).unwrap();
+        assert_eq!(v, 2.5);
+    }
+
+    /// B15 修复轮：ZUNIONSTORE 拒绝 nan 权重（修前 NaN 乘积入目标跳表）
+    #[test]
+    fn test_zunionstore_nan_weight_rejected() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-nan-s1").arg("chg-nan-s2").arg("chg-nan-dest").query(&mut con).unwrap();
+        let _: () = con.zadd("chg-nan-s1", "a", 1.0).unwrap();
+        let _: () = con.zadd("chg-nan-s2", "b", 2.0).unwrap();
+
+        let err = redis::cmd("ZUNIONSTORE").arg("chg-nan-dest").arg(2)
+            .arg("chg-nan-s1").arg("chg-nan-s2")
+            .arg("WEIGHTS").arg(1).arg("nan")
+            .query::<i64>(&mut con).unwrap_err();
+        assert!(format!("{}", err).contains("weight value is not a float"), "实际错误: {}", err);
+        let ex: bool = con.exists("chg-nan-dest").unwrap();
+        assert_eq!(ex, false, "拒绝后不应创建目标键");
     }
 }
