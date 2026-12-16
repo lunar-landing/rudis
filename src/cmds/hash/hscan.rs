@@ -50,13 +50,17 @@ impl Hscan {
         // the default return quantity is 10
         let count = self.count.unwrap_or(10) as usize;
 
+        // B14: 模式不可编译时回带内错误帧，禁 panic 进 DB actor
+        let matcher = pattern::glob_matcher(&pattern)
+            .map_err(|_| Error::msg("ERR value is not a valid Glob-style pattern"))?;
+
         match db.records.get(&self.key) {
             Some(structure) => {
                 match structure {
                     Structure::Hash(hash) => {
                         // get all matching field value pairs
                         let matched_pairs: Vec<(String, String)> = hash.iter()
-                            .filter(|(field, _)| pattern::is_match(field, &pattern))
+                            .filter(|(field, _)| matcher(field))
                             .map(|(field, value)| (field.clone(), value.clone()))
                             .collect();
 
@@ -87,7 +91,8 @@ impl Hscan {
                         }
                         
                         let result_array = vec![
-                            Frame::Integer(next_cursor as i64),
+                            // B3: 游标对齐 redis bulk string 类型
+                            Frame::BulkString(next_cursor.to_string()),
                             Frame::Array(pairs_frames),
                         ];
 

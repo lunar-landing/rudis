@@ -48,12 +48,16 @@ impl Zscan {
         let pattern = self.pattern.unwrap_or_else(|| "*".to_string());
         let count = self.count.unwrap_or(10) as usize;
 
+        // B14: 模式不可编译时回带内错误帧，禁 panic 进 DB actor
+        let matcher = pattern::glob_matcher(&pattern)
+            .map_err(|_| Error::msg("ERR value is not a valid Glob-style pattern"))?;
+
         match db.records.get(&self.key) {
             Some(Structure::SortedSet(set)) => {
                 // 收集所有匹配的 (member, score)，按跳表升序
                 let matched: Vec<(String, f64)> = set.members_with_scores()
                     .into_iter()
-                    .filter(|(m, _)| pattern::is_match(m, &pattern))
+                    .filter(|(m, _)| matcher(m))
                     .collect();
 
                 let start = self.cursor as usize;
@@ -75,7 +79,8 @@ impl Zscan {
                 }
 
                 Ok(Frame::Array(vec![
-                    Frame::Integer(next_cursor as i64),
+                    // B3: 游标对齐 redis bulk string 类型
+                    Frame::BulkString(next_cursor.to_string()),
                     Frame::Array(inner),
                 ]))
             }

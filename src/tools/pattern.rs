@@ -8,50 +8,85 @@ fn regex_cache() -> &'static Mutex<HashMap<String, Regex>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub fn is_match(key: &str, pattern: &str) -> bool {
-    fn convert_pattern(pattern: &str) -> String {
-        let mut regex_pattern = String::new();
-        let mut chars = pattern.chars().peekable();
-        while let Some(p) = chars.next() {
-            match p {
-                '*' => regex_pattern.push_str(".*"), 
-                '?' => regex_pattern.push('.'),    
-                '[' => {
-                    regex_pattern.push('[');
-                    if let Some(next) = chars.peek() {
-                        if *next == '^' {
-                            regex_pattern.push('^');
-                            chars.next(); // 跳过 '^'
-                        }
+/// glob 模式编译为正则（redis stringmatchlen 语义）：
+/// `*` 任意长、`?` 单字符、`[...]` 字符类（支持 `^` 否定），其余字符——
+/// 包括 `{ ( + . $ |)` 等正则元字符——一律按字面量匹配；整键全匹配（`^$` 锚定）。
+/// Err = 模式不可编译（如未闭合的 `[`）。调用方必须把 Err 转成带内错误帧回客户端
+/// （`ERR value is not a valid Glob-style pattern`），严禁 unwrap panic 进 DB actor（B14）。
+fn compile_pattern(pattern: &str) -> Result<Regex, ()> {
+    // 缓存命中
+    if let Some(regex) = regex_cache().lock().unwrap().get(pattern) {
+        return Ok(regex.clone());
+    }
+    let regex_pattern = convert_pattern(pattern).ok_or(())?;
+    let regex = Regex::new(&regex_pattern).map_err(|_| ())?;
+    regex_cache().lock().unwrap().insert(pattern.to_string(), regex.clone());
+    Ok(regex)
+}
+
+/// 编译为可复用的匹配闭包（供 SCAN 族过滤与 KEYS 使用）
+pub fn glob_matcher(pattern: &str) -> Result<Box<dyn Fn(&str) -> bool + Send>, ()> {
+    let regex = compile_pattern(pattern)?;
+    Ok(Box::new(move |key| regex.is_match(key)))
+}
+
+/// 单键匹配便捷入口
+pub fn is_match(key: &str, pattern: &str) -> Result<bool, ()> {
+    Ok(compile_pattern(pattern)?.is_match(key))
+}
+
+/// glob → 锚定正则；None = 模式非法（未闭合的 [...]）
+fn convert_pattern(pattern: &str) -> Option<String> {
+    let mut out = String::from("^");
+    let mut chars = pattern.chars().peekable();
+    while let Some(p) = chars.next() {
+        match p {
+            '*' => out.push_str(".*"),
+            '?' => out.push('.'),
+            '\\' => {
+                // redis glob：反斜杠使下一字符按字面量匹配
+                let n = chars.next()?;
+                out.push_str(&regex::escape(&n.to_string()));
+            }
+            '[' => {
+                let negated = if chars.peek() == Some(&'^') {
+                    chars.next();
+                    true
+                } else {
+                    false
+                };
+                // 空 class（紧随 ']'）：正集=空集永假 / 负集=任一字符（redis stringmatchlen 同语义；
+                // Rust 正则不允许空的 `[]`，须改写为等价形态）
+                if chars.peek() == Some(&']') {
+                    chars.next();
+                    if negated {
+                        out.push('.');
+                    } else {
+                        out.push_str("[^\\x00-\\x{10FFFF}]");
                     }
+                } else {
+                    // 类内容原样搬运直到 ']'（[a-z]、[abc]、[^0-9] 等正则类语法天然兼容）；
+                    // 未闭合 → None，由调用方回 ERR
+                    out.push('[');
+                    if negated {
+                        out.push('^');
+                    }
+                    let mut closed = false;
                     while let Some(ch) = chars.next() {
+                        out.push(ch);
                         if ch == ']' {
+                            closed = true;
                             break;
                         }
-                        regex_pattern.push(ch);
                     }
-                    regex_pattern.push(']');
+                    if !closed {
+                        return None;
+                    }
                 }
-                _ => regex_pattern.push(p)
             }
+            _ => out.push_str(&regex::escape(&p.to_string())),
         }
-        regex_pattern
     }
-    
-    // 尝试从缓存中获取已编译的正则表达式
-    let regex = {
-        let cache = regex_cache().lock().unwrap();
-        if let Some(regex) = cache.get(pattern) {
-            regex.clone()
-        } else {
-            drop(cache); // 释放读锁后再进行写操作
-            let regex_pattern = convert_pattern(pattern);
-            let regex = Regex::new(&regex_pattern).unwrap();
-            let mut cache = regex_cache().lock().unwrap();
-            cache.insert(pattern.to_string(), regex.clone());
-            regex
-        }
-    };
-    
-    regex.is_match(key)
+    out.push('$');
+    Some(out)
 }
