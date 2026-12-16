@@ -1,0 +1,80 @@
+# Build release assets for each platform and upload to the GitHub Release.
+# Triggers:
+#   - release published (正式发布, not draft/pre-release) — builds automatically
+#   - workflow_dispatch — backfill/repair assets for an existing tag
+# Package parity: windows-x86_64-msvc + linux-x86_64-musl (same as historical releases).
+
+name: Build release assets
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag to build assets for (e.g. 0.5.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.pkg }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe: rudis-server.exe
+            pkg: windows-x86_64-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            exe: rudis-server
+            pkg: linux-x86_64-musl
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag_name || github.event.release.tag_name }}
+
+      - name: Install musl tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Assemble package
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
+          DIR="rudis-${TAG}-${{ matrix.pkg }}"
+          mkdir "$DIR"
+          cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "$DIR/"
+          cp config/rudis.conf "$DIR/"
+          cp -r static "$DIR/static"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "PACKAGE=$DIR" >> "$GITHUB_ENV"
+
+      - name: Zip (Linux)
+        if: runner.os == 'Linux'
+        run: zip -r "${{ env.PACKAGE }}.zip" "${{ env.PACKAGE }}"
+
+      - name: Zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "${{ env.PACKAGE }}" -DestinationPath "${{ env.PACKAGE }}.zip" -Force
+
+      - name: Upload to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ env.TAG }}" "${{ env.PACKAGE }}.zip" --clobber --repo lunar-landing/rudis
