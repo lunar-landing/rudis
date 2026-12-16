@@ -29,9 +29,10 @@ impl Setbit {
 
         let final_key = key.unwrap().to_string();
         
-        let offset = match offset.unwrap().parse::<usize>() {
-            Ok(o) => o,
-            Err(_) => return Err(Error::msg("ERR bit offset is not an integer or out of range")),
+        // B16: 对齐 redis 位偏移上限 2^32-1（位图≤512MB），越界同非数字报错
+        let offset = match offset.unwrap().parse::<u64>() {
+            Ok(o) if o <= 4294967295 => o as usize,
+            _ => return Err(Error::msg("ERR bit offset is not an integer or out of range")),
         };
 
         let value = match value.unwrap().parse::<u8>() {
