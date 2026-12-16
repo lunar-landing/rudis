@@ -1,6 +1,6 @@
 ---
 title: Changelogs
-description: Changelogs of all Tachiyomi stable releases.
+description: Rudis release changelog.
 lastUpdated: false
 editLink: false
 prev: false
@@ -13,7 +13,15 @@ next: false
 
 ## 本仓库维护更新
 
-以下为本仓库（lunarlanding/rudis）在 v0.4.0 基础上的维护性修复与调整，按时间倒序。
+以下为本仓库（lunarlanding/rudis）在 v0.4.0 基础上的维护性修复与调整，按时间倒序。2026-12-16 批次随 **0.5.0** 一并发布。
+
+### 2026-12-16 · 随 0.5.0 发布
+
+- **相对 TTL 保有毫秒精度** —— 相对过期绝对化预处理曾以整秒精度锚定「现在」（`as_secs()*1000`），静默削掉每个相对 TTL 的 0–999ms：`PEXPIRE k 300` 常态当场死（PTTL −2）、`EXPIRE k 1` 到手 TTL=0——SETEX / PSETEX / SET EX|PX 全走同一层，锁租约、限流窗口、短 TTL 缓存随机提前消失且任何日志都无痕。现锚点直读真实毫秒，EXPIRE 出口改产 PEXPIREAT 绝对毫秒（整秒 EXPIREAT 会二次 floor 截断：x+1.997s 截止 floor 成 x+1 只剩 3ms 寿命）。EXPIREAT/PEXPIREAT 直通、AOF 绝对语义、:1/:0 回复零变化；探针重放断言 PEXPIRE 300 → PTTL 299ms，test_pttl 用例（修前每次 ~1% 翻车、正是本缺陷可见症状）修后连跑零翻车（`f073fb4`）
+- **KEYS/SCAN 模式引擎不再能击杀服务器** —— 模式翻译此前把裸 glob 直塞 `Regex::new().unwrap()`：无错误路径、元字符零转义、匹配无 `^$` 锚定——`KEYS a{b`、`KEYS (` 一条命令编译出非法正则即 panic 进 DB actor：进程活着、PING 照常回 PONG，所有读写挂死在「Channel closed」上，唯一恢复手段是重启。现翻译器把一切非 glob 元字符按字面量转义（redis 语义：`{ ( + .` 就是普通字符）、整键锚定（`KEYS b14` 不再子串误命中所有含 "b14" 的键）、仅对真正残缺的模式（未闭合的 `[...]`）回带内 `ERR value is not a valid Glob-style pattern` 并缓存编译结果。修前可击杀实例的 10 连崩溃向量轰炸后实例健康，23 条 pattern 与真实 redis-server 差分逐字节一致；SCAN MATCH 同款处理（`4485f18`）
+- **SCAN 族游标改回 bulk string** —— SCAN/HSCAN/SSCAN/ZSCAN 的游标此前回 Integer，而 Redis 回 bulk string（`"0"`）：严格按类型解析游标的客户端会在本为取代 KEYS 而生的命令族上崩死或死循环。四处现统一回 bulk string，非零分页游标可正常回投续扫（`4485f18`）
+- **SETRANGE/SETBIT/GETBIT 执行 Redis 尺寸上限** —— SETRANGE 此前接受任意偏移并按 offset+长度一次性分配：`SETRANGE k 4294967295 x` 分配 4GB 成功回 `:4294967296`（Redis 512MB 上限秒拒；实测负载相关首跑挂 ~240s）——等于把 OOM 手柄交给了任意客户端输入；SETBIT/GETBIT 同样缺 2^32−1 位偏移上限（512MB 位图约束）。现 SETRANGE 投影长度超 512MB 拒绝并回 `ERR string exceeds maximum allowed size (512MB)`，位偏移越 2^32−1 回标准 bit offset 错误；上限内读写零变化（`229e10d`）
+- **INFO 回归真实 uptime/hz/executable/config_file** —— 版本/PID 修复后 Server 节仍有四假值：uptime 被算成自 1970 起的秒数（≈17.9 亿秒 / 20775 天「运行时长」——语义级 bug 而非占位）、hz/configured_hz 硬编码 `10` 而 `--hz` 本就可配、executable 指向虚构 Linux 路径 `/rudis-server`、config_file 硬编码。现 main() 启动即经 OnceLock 发布快照（配置+启动时刻）——刻意避免穿过 DB actor 分发改 apply 签名——INFO 回真实运行时长、所配 hz、`current_exe()` 真实路径与实际配置路径；测试以非默认 `--hz 13 --config test-rudis.conf` 钉死管道，硬编码巧合无法蒙混（`d1ad2fe`）
 
 ### 2026-12-14
 
@@ -47,7 +55,7 @@ next: false
 - **EXPIRE 家族回复类型与语义修复** —— EXPIRE/PEXPIRE/EXPIREAT/PEXPIREAT 此前一律回 +OK（键不存在也"成功"），客户端无法判断设置是否命中；现对齐 Redis 回 :1（成功）/ :0（键不存在）；负值过期与过去时间戳从报 -ERR 改为立即删键回 :1。同批修复两个衍生缺陷：给不存在的键设 EXPIRE 后，残留过期记录会误杀后续重建的同名键（幽灵键误杀）；SETEX 后普通 SET 不清除 TTL，键到旧期限凭空消失（GETSET 遗留的 TODO 一并落地）（`2c75784`）
 - **WRONGTYPE 错误类别统一** —— 全库 82 处键类型冲突错误此前以 -ERR 前缀甚至自造的 "Type parsing error" 返回，现按 Redis 5.0.14 源码（server.c `shared.wrongtypeerr`）统一为 `-WRONGTYPE Operation against a key holding the wrong kind of value`，覆盖 string/list/hash/set/zset/geo/hyperloglog 全部类型域；类型冲突操作依旧拒绝且零副作用，仅错误类别与文案对齐（`2c75784`）
 - **基准测试体系建立** —— 新增零依赖压测客户端 `tools/bench.js`（14 场景 × pipeline 1/16 两档，50 连接 / 10 万键 / 64B 值），建立维护版性能基线：pipeline=1 全场景 4.2万~6.2万 ops/s（p99 < 2.5ms），pipeline=16 峰值 30.7万 ops/s；定位主要卡点为每库单任务串行消费（每命令 ≈0.47µs 队列往返 + 每回复一次写系统调用），方法与数据见[性能基准](/zh/docs/perf/benchmark)文档
-- **会话级合批方案完成验证（待应用）** —— 存储命令按读轮打包进队、DB 任务逐条按序执行、回复合并单次写出；隔离副本 10 项语义冒烟全过（事务同包/认证同批/阻塞唤醒/AOF 顺序），pipeline=16 GET 26.9万→52.2万（+94%）、HGET +103%、LRANGE +94%，pipeline=1 无回退；完整 diff 与评审材料见仓库根 `rudis-batch-code.html`，待批准后应用主仓库，方案细节见[会话级合批](/zh/docs/perf/batch)
+- **会话级合批（已撤回）** —— 存储命令按读轮打包进队、DB 任务逐条按序执行、回复合并单次写出；隔离副本 10 项语义冒烟全过（事务同包/认证同批/阻塞唤醒/AOF 顺序），pipeline=16 GET 26.9万→52.2万（+94%）、HGET +103%、LRANGE +94%，pipeline=1 无回退。**经决策撤回**——复杂度/行为面权衡后放弃，原型留档仓库根（`rudis-batch-code.html`），不应用主仓库
 
 ### 2026-12-11
 
