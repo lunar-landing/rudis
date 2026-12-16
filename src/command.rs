@@ -180,16 +180,17 @@ pub enum Command {
 /// 修复重启重放「重新计时」导致的过期 key 复活与 TTL 顺延。
 /// 其余帧原样返回。
 pub(crate) fn absolutize_relative_expiry(frame: Frame) -> Frame {
-    let now_s = SystemTime::now().duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs()).unwrap_or(0);
-    let now_ms = now_s.saturating_mul(1000);
+    // B17: 锚点直接取毫秒。as_secs()*1000 会把本秒内已流逝的 0~999ms 抹掉，
+    // 所有相对 TTL 被静默扣寿（PEXPIRE 300 即死 / EXPIRE 1 → TTL 0）。
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64).unwrap_or(0);
     if let Frame::Array(args) = &frame {
         if args.len() >= 3 {
             if let (Frame::BulkString(cmd), Frame::BulkString(ttl)) = (&args[0], &args[2]) {
                 // EXPIRE/PEXPIRE/SETEX/PSETEX:ttl 统一在第 3 参数位
                 let abs: Option<u64> = match cmd.to_uppercase().as_str() {
                     // ttl<=0 不绝对化：EXPIRE/PEXPIRE 走自身删键语义，SETEX/PSETEX 由命令层拒绝 EX 0
-                    "EXPIRE"  => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_s.saturating_add(s)),                          // EXPIREAT 秒
+                    "EXPIRE"  => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_ms.saturating_add(s.saturating_mul(1000))),  // PEXPIREAT 毫秒
                     "PEXPIRE" => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|ms| now_ms.saturating_add(ms)),                      // PEXPIREAT 毫秒
                     "SETEX"   => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_ms.saturating_add(s.saturating_mul(1000))),   // PXAT 毫秒
                     "PSETEX"  => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|ms| now_ms.saturating_add(ms)),
@@ -197,12 +198,7 @@ pub(crate) fn absolutize_relative_expiry(frame: Frame) -> Frame {
                 };
                 if let Some(abs) = abs {
                     return match cmd.to_uppercase().as_str() {
-                        "EXPIRE" => Frame::Array(vec![          // EXPIREAT key <绝对秒>
-                            Frame::BulkString("EXPIREAT".into()),
-                            args[1].clone(),
-                            Frame::BulkString(abs.to_string().into()),
-                        ]),
-                        "PEXPIRE" => Frame::Array(vec![         // PEXPIREAT key <绝对毫秒>
+                        "EXPIRE" | "PEXPIRE" => Frame::Array(vec![   // 统一 PEXPIREAT 毫秒绝对：EXPIREAT 秒粒度会二次截断
                             Frame::BulkString("PEXPIREAT".into()),
                             args[1].clone(),
                             Frame::BulkString(abs.to_string().into()),
