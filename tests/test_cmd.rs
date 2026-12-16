@@ -37,6 +37,9 @@ mod tests {
         let mut child = Command::new(&server_path)
             .arg("--port").arg(TEST_PORT)
             .arg("--webport").arg(TEST_WEBPORT)
+            // #3b: 非默认 hz/config 值——INFO 断言据此钉死真实配置管道（防硬编码巧合通过）
+            .arg("--hz").arg("13")
+            .arg("--config").arg("test-rudis.conf")
             .arg("--loglevel").arg("error")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::from(stderr_log))
@@ -516,6 +519,177 @@ mod tests {
     }
 
     // ============ 以下用例对应 changelog「维护更新」各日期节的修复项 ============
+
+    /// changelog 2026-12-16：B14 模式引擎——修前 Regex::new().unwrap() 无错误路径+翻译表漏
+    /// { ( + 等元字符转义+无 ^$ 锚定：KEYS 'a{' 一条命令让正则编译 panic 进 DB actor，
+    /// 全实例僵尸（进程活 PING 仍 PONG，GET 回 Channel closed，仅重启能救）。
+    /// 修后：元字符按字面量转义（redis glob 同语义），未闭合的 [...] 回带内错误帧，实例存活。
+    #[test]
+    fn test_glob_pattern_invalid_returns_error_not_crash() {
+        let mut con = setup();
+        let _: () = con.set("chg-b14-k", "v").unwrap();
+        let _: () = con.set("chg-b14-ab", "v").unwrap();
+
+        // ① 未闭合的字符类 → 带内错误帧（修前=编译 panic → 实例死）
+        for bad in ["[abc", "a[", "[^"] {
+            let r: Result<Vec<String>, _> = redis::cmd("KEYS").arg(bad).query(&mut con);
+            assert!(r.is_err(), "KEYS {}（未闭合类）应回错误而非崩溃", bad);
+        }
+
+        // ② 原崩溃向量在严格转义后=合法字面量匹配（redis 对 { ( + 同样按字面量处理，零差异）
+        for lit in ["a{b", "(", "a+b?", "x.y"] {
+            let r: Result<Vec<String>, _> = redis::cmd("KEYS").arg(lit).query(&mut con);
+            assert!(r.is_ok(), "KEYS {} 应按字面量语义正常返回，不得崩溃", lit);
+        }
+
+        // ③ 实例必须存活（修前此处的 GET 会收到 Channel closed 或挂死）
+        let v: String = con.get("chg-b14-k").unwrap();
+        assert_eq!(v, "v");
+
+        // ④ 锚定语义：整键全匹配——修前无 ^$ 锚定，KEYS 'b14' 会子串误命中
+        // chg-b14-k / chg-b14-ab；修后只回键名恰为 'b14' 的键（此处=空）
+        let matched: Vec<String> = redis::cmd("KEYS").arg("b14").query(&mut con).unwrap();
+        assert!(matched.is_empty(), "锚定后 KEYS b14 不应子串误命中，实测 {:?}", matched);
+        // 通配仍正常：? 匹配单字符
+        let matched2: Vec<String> = redis::cmd("KEYS").arg("chg-b14-a?").query(&mut con).unwrap();
+        assert!(matched2.contains(&"chg-b14-ab".to_string()), "? 通配应命中 chg-b14-ab，实测 {:?}", matched2);
+        assert!(!matched2.contains(&"chg-b14-k".to_string()), "无锚定会子串误命中 chg-b14-k");
+
+        // ⑤ SCAN MATCH 坏 pattern 同样安全
+        let r2: Result<(String, Vec<String>), _> = redis::cmd("SCAN").arg(0u64).arg("MATCH").arg("[abc").query(&mut con);
+        assert!(r2.is_err(), "SCAN MATCH 未闭合类应回错误");
+
+        let _: i64 = redis::cmd("DEL").arg("chg-b14-k").arg("chg-b14-ab").query(&mut con).unwrap();
+    }
+
+    /// changelog 2026-12-16：B16 SETRANGE/SETBIT 容量上限——redis 512MB 投影上限 /
+    /// 位偏移 2^32-1 上限。修前 SETRANGE offset=2^32-1 直接 resize 一次分配 4GB 内存炸弹
+    #[test]
+    fn test_setrange_setbit_size_limits() {
+        let mut con = setup();
+
+        // SETRANGE 投影长度(offset+value)超 512MB → 拒绝（修前分配 4GB 成功回 :4294967296）
+        let r: Result<i64, _> = redis::cmd("SETRANGE").arg("chg-b16-sr").arg(512 * 1024 * 1024i64).arg("x").query(&mut con);
+        assert!(r.is_err(), "SETRANGE 投影超 512MB 应报错");
+        let err = format!("{}", r.unwrap_err());
+        assert!(err.contains("maximum allowed size"), "应回 string exceeds maximum allowed size，实测 {}", err);
+
+        // 上限内正常写
+        let len: i64 = redis::cmd("SETRANGE").arg("chg-b16-sr").arg(0).arg("hello").query(&mut con).unwrap();
+        assert_eq!(len, 5);
+
+        // SETBIT 位偏移越 2^32-1 → 拒绝（redis 同文案）
+        let r2: Result<i64, _> = redis::cmd("SETBIT").arg("chg-b16-sb").arg(4294967296u64).arg(1).query(&mut con);
+        assert!(r2.is_err(), "SETBIT 位偏移 2^32 应报错");
+        let err2 = format!("{}", r2.unwrap_err());
+        assert!(err2.contains("bit offset is not an integer"), "实测 {}", err2);
+
+        // 合法位读写不受影响
+        let _: i64 = redis::cmd("SETBIT").arg("chg-b16-sb").arg(7).arg(1).query(&mut con).unwrap();
+        let bit: i64 = redis::cmd("GETBIT").arg("chg-b16-sb").arg(7).query(&mut con).unwrap();
+        assert_eq!(bit, 1);
+
+        let _: i64 = redis::cmd("DEL").arg("chg-b16-sr").arg("chg-b16-sb").query(&mut con).unwrap();
+    }
+
+    /// changelog 2026-12-16：B3 SCAN 族游标协议类型——redis 游标为 bulk string，
+    /// 修前回 Integer（严格按类型解析的客户端会崩/死循环）；SCAN/HSCAN 同构同修
+    #[test]
+    fn test_scan_cursor_is_bulk_string() {
+        let mut con = setup();
+        let _: () = con.set("chg-b3-k1", "v").unwrap();
+        let _: () = con.hset("chg-b3-h", "f", "v").unwrap();
+
+        // 单页尽：游标回 "0"（bulk string 形态；修前 Integer 回复使 String 解析失败）
+        let rv: (String, Vec<String>) = redis::cmd("SCAN").arg(0u64).arg("MATCH").arg("chg-b3-*").query(&mut con).unwrap();
+        assert_eq!(rv.0, "0");
+
+        // 多页分页：非零游标同样是 bulk string，且可回投续扫至尽
+        for i in 0..15 { let _: () = con.set(&format!("chg-b3-p{}", i), "v").unwrap(); }
+        let rv2: (String, Vec<String>) = redis::cmd("SCAN").arg(0u64).arg("MATCH").arg("chg-b3-p*").arg("COUNT").arg(10u64).query(&mut con).unwrap();
+        assert_eq!(rv2.0, "10", "非零游标应为 bulk string \"10\"");
+        let rv3: (String, Vec<String>) = redis::cmd("SCAN").arg(&rv2.0).arg("MATCH").arg("chg-b3-p*").arg("COUNT").arg(10u64).query(&mut con).unwrap();
+        assert_eq!(rv3.0, "0");
+
+        // HSCAN 同构
+        let rv4: (String, Vec<String>) = redis::cmd("HSCAN").arg("chg-b3-h").arg(0u64).query(&mut con).unwrap();
+        assert_eq!(rv4.0, "0");
+
+        let _: i64 = redis::cmd("DEL").arg("chg-b3-k1").arg("chg-b3-h").query(&mut con).unwrap();
+        for i in 0..15 { let _: i64 = redis::cmd("DEL").arg(&format!("chg-b3-p{}", i)).query(&mut con).unwrap(); }
+    }
+
+    /// changelog 2026-12-16：#3b INFO 四假值——uptime 修前误报自 1970 秒数（≈20775 天）、
+    /// hz/config_file 硬编码假值、executable 硬编码假 Linux 路径 /rudis-server。
+    /// 测试服以 --hz 13 --config test-rudis.conf 启动，断言据此钉死真实配置管道。
+    #[test]
+    fn test_info_reports_real_uptime_hz_config_executable() {
+        let mut con = setup();
+        let info: String = redis::cmd("INFO").arg("server").query(&mut con).unwrap();
+
+        let mut uptime: u64 = 0;
+        let mut hz = String::new();
+        let mut configured_hz = String::new();
+        let mut executable = String::new();
+        let mut config_file = String::new();
+        for line in info.lines() {
+            if let Some(v) = line.strip_prefix("uptime_in_seconds:") { uptime = v.parse().unwrap_or(0); }
+            if let Some(v) = line.strip_prefix("hz:") { hz = v.to_string(); }
+            if let Some(v) = line.strip_prefix("configured_hz:") { configured_hz = v.to_string(); }
+            if let Some(v) = line.strip_prefix("executable:") { executable = v.to_string(); }
+            if let Some(v) = line.strip_prefix("config_file:") { config_file = v.to_string(); }
+        }
+
+        // uptime：测试服刚起，必远小于 1 小时（修前≈17.9 亿秒）
+        assert!(uptime < 3600, "uptime_in_seconds 应为真实运行时长，实测 {}s", uptime);
+        // hz：等于启动参数 13（修前恒硬编码 10——此处钉死快照管道）
+        assert_eq!(hz, "13", "hz 应等于启动配置 13，实测 {}", hz);
+        assert_eq!(configured_hz, "13");
+        // executable：真实二进制路径（修前恒 /rudis-server）
+        assert!(executable.contains("rudis-server"), "executable 应为真实路径，实测 {}", executable);
+        assert_ne!(executable, "/rudis-server");
+        // config_file：等于启动参数（修前恒 rudis.conf）
+        assert_eq!(config_file, "test-rudis.conf", "config_file 应等于启动配置，实测 {}", config_file);
+    }
+
+    /// changelog 2026-12-16：B17 相对 TTL 亚秒精度——锚点 as_secs()*1000 在乘法前截断，
+    /// 本秒内已流逝的毫秒被抹掉：PEXPIRE 300 实际寿命 0~300ms 随机（常当场死 PTTL=-2）、
+    /// EXPIRE 1 到手 TTL=0 立即被清。修后锚点取 as_millis，且 EXPIRE 出口改产 PEXPIREAT
+    /// 绝对毫秒（防 ÷1000 floor 二次截断）。本用例同时是 test_pttl_command ~1% flake 的根因验证。
+    #[test]
+    fn test_relative_ttl_millisecond_precision() {
+        let mut con = setup();
+        let _: i64 = redis::cmd("DEL").arg("chg-b17-pe").arg("chg-b17-ex").arg("chg-b17-setex")
+            .arg("chg-b17-setexopt").arg("chg-b17-pexpireat").query(&mut con).unwrap();
+
+        // ① PEXPIRE 300：亚秒 TTL 必须活着且寿命接近标称值（修前常 PTTL=-2 当场死）
+        let _: () = con.set("chg-b17-pe", "v").unwrap();
+        let _: () = con.pexpire("chg-b17-pe", 300).unwrap();
+        let pttl: i64 = con.pttl("chg-b17-pe").unwrap();
+        assert!(pttl > 150 && pttl <= 300, "PEXPIRE 300 后 PTTL 应在 (150,300]，实测 {}（B17 修前症状：≈0 或 -2）", pttl);
+
+        // ② EXPIRE 1：秒级 TTL 不得因截断变 0（修前到手 TTL=0 立即被清）
+        let _: () = con.set("chg-b17-ex", "v").unwrap();
+        let _: () = con.expire("chg-b17-ex", 1).unwrap();
+        let pttl: i64 = con.pttl("chg-b17-ex").unwrap();
+        assert!(pttl > 500 && pttl <= 1000, "EXPIRE 1 后 PTTL 应在 (500,1000]，实测 {}", pttl);
+
+        // ③ SETEX 与 SET EX：同层入口随锚点修正一并恢复满寿命
+        let _: () = redis::cmd("SETEX").arg("chg-b17-setex").arg(2).arg("v").query(&mut con).unwrap();
+        let pttl: i64 = con.pttl("chg-b17-setex").unwrap();
+        assert!(pttl > 1500 && pttl <= 2000, "SETEX 2 后 PTTL 应在 (1500,2000]，实测 {}", pttl);
+
+        let _: () = redis::cmd("SET").arg("chg-b17-setexopt").arg("v2").arg("EX").arg(2).query(&mut con).unwrap();
+        let pttl: i64 = con.pttl("chg-b17-setexopt").unwrap();
+        assert!(pttl > 1500 && pttl <= 2000, "SET EX 2 后 PTTL 应在 (1500,2000]，实测 {}", pttl);
+
+        // ④ EXPIREAT/PEXPIREAT 直通路径回归：绝对值不经本层换算，行为零变化
+        let _: () = con.set("chg-b17-pexpireat", "v").unwrap();
+        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let _: i64 = redis::cmd("PEXPIREAT").arg("chg-b17-pexpireat").arg(now_ms + 5000).query(&mut con).unwrap();
+        let pttl: i64 = con.pttl("chg-b17-pexpireat").unwrap();
+        assert!(pttl > 3000 && pttl <= 5000, "PEXPIREAT 直通后 PTTL 应在 (3000,5000]，实测 {}", pttl);
+    }
 
     /// 测试服务器子进程的真实 PID（供 INFO process_id 断言用）
     fn server_pid() -> u32 {
