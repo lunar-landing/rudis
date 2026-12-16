@@ -28,7 +28,7 @@ impl Sismember {
                         Ok(Frame::Integer(is_member as i64)) // 如果存在返回 1，否则返回 0
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         Ok(Frame::Error(f.to_string()))
                     }
                 }

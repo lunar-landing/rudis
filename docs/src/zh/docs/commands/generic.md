@@ -1,10 +1,10 @@
 ---
-title: 通用命令
+title: 连接命令
 titleTemplate: 命令
-description: Rudis 通用命令概述，包括 AUTH、CLIENT、ECHO、PING 和 SELECT 命令。
+description: Rudis 连接命令概述，包括 AUTH、CLIENT、ECHO、PING 和 SELECT 命令。
 ---
 
-# 通用命令
+# 连接命令
 
 通用命令是一组用于管理客户端连接和基本服务器交互的命令。这些命令不直接操作数据，而是提供连接管理、服务器状态检查和其他基础功能。
 

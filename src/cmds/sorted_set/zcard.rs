@@ -26,7 +26,7 @@ impl Zcard {
                     }
                     _ => {
                         // 如果键的类型不是有序集合，返回错误
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         Ok(Frame::Error(f.to_string()))
                     }
                 }

@@ -8,11 +8,7 @@ const sidebar: DefaultTheme.SidebarMulti = {
 function zhSidebar(): DefaultTheme.SidebarItem[] {
   return [
     {
-      text: '更新日志',
-      link: '/zh/docs/guides/changelog',
-    },
-    {
-      text: '指南',
+      text: '快速开始',
       items: [
         {
           text: '介绍',
@@ -27,8 +23,12 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
           link: '/zh/docs/guides/configuration',
         },
         {
-          text: '协议',
-          link: '/zh/docs/guides/protocolSpec',
+          text: 'Web 控制台',
+          link: '/zh/docs/guides/webconsole',
+        },
+        {
+          text: '更新日志',
+          link: '/zh/docs/guides/changelog',
         },
       ],
     },
@@ -93,6 +93,10 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/key/renamenx',
             },
             {
+              text: 'SCAN',
+              link: '/zh/docs/commands/key/scan',
+            },
+            {
               text: 'TTL',
               link: '/zh/docs/commands/key/ttl',
             },
@@ -112,6 +116,14 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/string/append',
             },
             {
+              text: 'BITCOUNT',
+              link: '/zh/docs/commands/string/bitcount',
+            },
+            {
+              text: 'BITOP',
+              link: '/zh/docs/commands/string/bitop',
+            },
+            {
               text: 'DECR',
               link: '/zh/docs/commands/string/decr',
             },
@@ -122,6 +134,10 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
             {
               text: 'GET',
               link: '/zh/docs/commands/string/get',
+            },
+            {
+              text: 'GETBIT',
+              link: '/zh/docs/commands/string/getbit',
             },
             {
               text: 'GETRANGE',
@@ -152,8 +168,32 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/string/mset',
             },
             {
+              text: 'MSETNX',
+              link: '/zh/docs/commands/string/msetnx',
+            },
+            {
+              text: 'PSETEX',
+              link: '/zh/docs/commands/string/psetex',
+            },
+            {
               text: 'SET',
               link: '/zh/docs/commands/string/set',
+            },
+            {
+              text: 'SETBIT',
+              link: '/zh/docs/commands/string/setbit',
+            },
+            {
+              text: 'SETEX',
+              link: '/zh/docs/commands/string/setex',
+            },
+            {
+              text: 'SETNX',
+              link: '/zh/docs/commands/string/setnx',
+            },
+            {
+              text: 'SETRANGE',
+              link: '/zh/docs/commands/string/setrange',
             },
             {
               text: 'STRLEN',
@@ -166,6 +206,14 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
           link: '/zh/docs/commands/list',
           collapsed: true,
           items: [
+            {
+              text: 'BLPOP',
+              link: '/zh/docs/commands/list/blpop',
+            },
+            {
+              text: 'BRPOP',
+              link: '/zh/docs/commands/list/brpop',
+            },
             {
               text: 'LINDEX',
               link: '/zh/docs/commands/list/lindex',
@@ -191,8 +239,16 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/list/lrange',
             },
             {
+              text: 'LREM',
+              link: '/zh/docs/commands/list/lrem',
+            },
+            {
               text: 'LSET',
               link: '/zh/docs/commands/list/lset',
+            },
+            {
+              text: 'LTRIM',
+              link: '/zh/docs/commands/list/ltrim',
             },
             {
               text: 'RPUSH',
@@ -216,6 +272,14 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
             {
               text: 'HDEL',
               link: '/zh/docs/commands/hash/hdel',
+            },
+            {
+              text: 'HINCRBY',
+              link: '/zh/docs/commands/hash/hincrby',
+            },
+            {
+              text: 'HINCRBYFLOAT',
+              link: '/zh/docs/commands/hash/hincrbyfloat',
             },
             {
               text: 'HEXISTS',
@@ -254,6 +318,10 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/hash/hsetnx',
             },
             {
+              text: 'HSCAN',
+              link: '/zh/docs/commands/hash/hscan',
+            },
+            {
               text: 'HSTRLEN',
               link: '/zh/docs/commands/hash/hstrlen',
             },
@@ -277,8 +345,20 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/set/scard',
             },
             {
+              text: 'SDIFF',
+              link: '/zh/docs/commands/set/sdiff',
+            },
+            {
+              text: 'SDIFFSTORE',
+              link: '/zh/docs/commands/set/sdiffstore',
+            },
+            {
               text: 'SINTER',
               link: '/zh/docs/commands/set/sinter',
+            },
+            {
+              text: 'SINTERSTORE',
+              link: '/zh/docs/commands/set/sinterstore',
             },
             {
               text: 'SISMEMBER',
@@ -289,12 +369,24 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/set/smembers',
             },
             {
+              text: 'SMOVE',
+              link: '/zh/docs/commands/set/smove',
+            },
+            {
               text: 'SPOP',
               link: '/zh/docs/commands/set/spop',
             },
             {
+              text: 'SRANDMEMBER',
+              link: '/zh/docs/commands/set/srandmember',
+            },
+            {
               text: 'SREM',
               link: '/zh/docs/commands/set/srem',
+            },
+            {
+              text: 'SSCAN',
+              link: '/zh/docs/commands/set/sscan',
             },
             {
               text: 'SUNION',
@@ -316,6 +408,10 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/sortedSet/zadd',
             },
             {
+              text: 'ZINCRBY',
+              link: '/zh/docs/commands/sortedSet/zincrby',
+            },
+            {
               text: 'ZCARD',
               link: '/zh/docs/commands/sortedSet/zcard',
             },
@@ -328,12 +424,76 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
               link: '/zh/docs/commands/sortedSet/zrank',
             },
             {
+              text: 'ZREVRANK',
+              link: '/zh/docs/commands/sortedSet/zrevrank',
+            },
+            {
               text: 'ZREM',
               link: '/zh/docs/commands/sortedSet/zrem',
             },
             {
               text: 'ZSCORE',
               link: '/zh/docs/commands/sortedSet/zscore',
+            },
+            {
+              text: 'ZREVRANGE',
+              link: '/zh/docs/commands/sortedSet/zrevrange',
+            },
+            {
+              text: 'ZRANGE',
+              link: '/zh/docs/commands/sortedSet/zrange',
+            },
+            {
+              text: 'ZLEXCOUNT',
+              link: '/zh/docs/commands/sortedSet/zlexcount',
+            },
+            {
+              text: 'ZRANGEBYSCORE',
+              link: '/zh/docs/commands/sortedSet/zrangebyscore',
+            },
+            {
+              text: 'ZREVRANGEBYSCORE',
+              link: '/zh/docs/commands/sortedSet/zrevrangebyscore',
+            },
+            {
+              text: 'ZRANGEBYLEX',
+              link: '/zh/docs/commands/sortedSet/zrangebylex',
+            },
+            {
+              text: 'ZREVRANGEBYLEX',
+              link: '/zh/docs/commands/sortedSet/zrevrangebylex',
+            },
+            {
+              text: 'ZREMRANGEBYRANK',
+              link: '/zh/docs/commands/sortedSet/zremrangebyrank',
+            },
+            {
+              text: 'ZREMRANGEBYSCORE',
+              link: '/zh/docs/commands/sortedSet/zremrangebyscore',
+            },
+            {
+              text: 'ZREMRANGEBYLEX',
+              link: '/zh/docs/commands/sortedSet/zremrangebylex',
+            },
+            {
+              text: 'ZPOPMIN',
+              link: '/zh/docs/commands/sortedSet/zpopmin',
+            },
+            {
+              text: 'ZPOPMAX',
+              link: '/zh/docs/commands/sortedSet/zpopmax',
+            },
+            {
+              text: 'ZSCAN',
+              link: '/zh/docs/commands/sortedSet/zscan',
+            },
+            {
+              text: 'ZUNIONSTORE',
+              link: '/zh/docs/commands/sortedSet/zunionstore',
+            },
+            {
+              text: 'ZINTERSTORE',
+              link: '/zh/docs/commands/sortedSet/zinterstore',
             },
           ]
         },
@@ -357,7 +517,42 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: '通用',
+          text: 'Geo',
+          link: '/zh/docs/commands/geo',
+          collapsed: true,
+          items: [
+            {
+              text: 'GEOADD',
+              link: '/zh/docs/commands/geo/geoadd',
+            },
+            {
+              text: 'GEOADDJSON',
+              link: '/zh/docs/commands/geo/geoaddjson',
+            },
+            {
+              text: 'GEOPOS',
+              link: '/zh/docs/commands/geo/geopos',
+            },
+            {
+              text: 'GEODIST',
+              link: '/zh/docs/commands/geo/geodist',
+            },
+            {
+              text: 'GEORADIUS',
+              link: '/zh/docs/commands/geo/georadius',
+            },
+            {
+              text: 'GEORADIUSBYMEMBER',
+              link: '/zh/docs/commands/geo/georadiusbymember',
+            },
+            {
+              text: 'GEOHASH',
+              link: '/zh/docs/commands/geo/geohash',
+            },
+          ]
+        },
+        {
+          text: '连接',
           link: '/zh/docs/commands/generic',
           collapsed: true,
           items: [
@@ -383,24 +578,75 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
             },
           ]
         },
+        {
+          text: '服务器',
+          link: '/zh/docs/commands/server',
+          collapsed: true,
+          items: [
+            {
+              text: 'DBSIZE',
+              link: '/zh/docs/commands/server/dbsize',
+            },
+            {
+              text: 'INFO',
+              link: '/zh/docs/commands/server/info',
+            },
+            {
+              text: 'FLUSHALL',
+              link: '/zh/docs/commands/server/flushall',
+            },
+            {
+              text: 'FLUSHDB',
+              link: '/zh/docs/commands/server/flushdb',
+            },
+            {
+              text: 'SAVE',
+              link: '/zh/docs/commands/server/save',
+            },
+            {
+              text: 'BGSAVE',
+              link: '/zh/docs/commands/server/bgsave',
+            },
+          ]
+        },
       ],
     },
     {
-      text: '应用',
+      text: '客户端',
       items: [
         {
-          text: '在 Rust 中使用',
+          text: 'Rust',
           link: '/zh/docs/guides/rust',
         },
         {
-          text: '在 Java 中使用',
+          text: 'Java',
           link: '/zh/docs/guides/java',
+        },
+        {
+          text: 'Go',
+          link: '/zh/docs/guides/go',
+        },
+        {
+          text: 'PHP',
+          link: '/zh/docs/guides/php',
+        },
+        {
+          text: 'Python',
+          link: '/zh/docs/guides/python',
         },
       ],
     },
     {
-      text: '高级',
+      text: '进阶',
       items: [
+        {
+          text: '协议规范',
+          link: '/zh/docs/guides/protocolSpec',
+        },
+        {
+          text: '持久化',
+          link: '/zh/docs/advance/persistence',
+        },
         {
           text: '安全',
           link: '/zh/docs/advance/security',
@@ -410,12 +656,17 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
           link: '/zh/docs/advance/transactions',
         },
         {
-          text: '备份恢复',
-          link: '/zh/docs/advance/persistence',
-        },
-        {
           text: '主从同步',
           link: '/zh/docs/advance/replication',
+        },
+      ],
+    },
+    {
+      text: '性能',
+      items: [
+        {
+          text: '性能基准',
+          link: '/zh/docs/perf/benchmark',
         },
       ],
     }
@@ -425,18 +676,14 @@ function zhSidebar(): DefaultTheme.SidebarItem[] {
 function enSidebar(): DefaultTheme.SidebarItem[] {
   return [
     {
-      text: 'Changelog',
-      link: '/docs/guides/changelog',
-    },
-    {
-      text: 'Guides',
+      text: 'Getting Started',
       items: [
         {
-          text: 'Introduce',
+          text: 'Introduction',
           link: '/docs/guides/introduce',
         },
         {
-          text: 'Install',
+          text: 'Installation',
           link: '/docs/guides/install',
         },
         {
@@ -444,13 +691,17 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
           link: '/docs/guides/configuration',
         },
         {
-          text: 'Protocol Spec',
-          link: '/docs/guides/protocolSpec',
+          text: 'Web Console',
+          link: '/docs/guides/webconsole',
+        },
+        {
+          text: 'Changelog',
+          link: '/docs/guides/changelog',
         },
       ],
     },
     {
-      text: 'Command',
+      text: 'Commands',
       items: [
         {
           text: 'Key',
@@ -510,6 +761,10 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               link: '/docs/commands/key/renamenx',
             },
             {
+              text: 'SCAN',
+              link: '/docs/commands/key/scan',
+            },
+            {
               text: 'TTL',
               link: '/docs/commands/key/ttl',
             },
@@ -529,6 +784,14 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               link: '/docs/commands/string/append',
             },
             {
+              text: 'BITCOUNT',
+              link: '/docs/commands/string/bitcount',
+            },
+            {
+              text: 'BITOP',
+              link: '/docs/commands/string/bitop',
+            },
+            {
               text: 'DECR',
               link: '/docs/commands/string/decr',
             },
@@ -539,6 +802,10 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
             {
               text: 'GET',
               link: '/docs/commands/string/get',
+            },
+            {
+              text: 'GETBIT',
+              link: '/docs/commands/string/getbit',
             },
             {
               text: 'GETRANGE',
@@ -569,8 +836,32 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               link: '/docs/commands/string/mset',
             },
             {
+              text: 'MSETNX',
+              link: '/docs/commands/string/msetnx',
+            },
+            {
+              text: 'PSETEX',
+              link: '/docs/commands/string/psetex',
+            },
+            {
               text: 'SET',
               link: '/docs/commands/string/set',
+            },
+            {
+              text: 'SETBIT',
+              link: '/docs/commands/string/setbit',
+            },
+            {
+              text: 'SETEX',
+              link: '/docs/commands/string/setex',
+            },
+            {
+              text: 'SETNX',
+              link: '/docs/commands/string/setnx',
+            },
+            {
+              text: 'SETRANGE',
+              link: '/docs/commands/string/setrange',
             },
             {
               text: 'STRLEN',
@@ -583,6 +874,14 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
           link: '/docs/commands/list',
           collapsed: true,
           items: [
+            {
+              text: 'BLPOP',
+              link: '/docs/commands/list/blpop',
+            },
+            {
+              text: 'BRPOP',
+              link: '/docs/commands/list/brpop',
+            },
             {
               text: 'LINDEX',
               link: '/docs/commands/list/lindex',
@@ -608,8 +907,16 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               link: '/docs/commands/list/lrange',
             },
             {
+              text: 'LREM',
+              link: '/docs/commands/list/lrem',
+            },
+            {
               text: 'LSET',
               link: '/docs/commands/list/lset',
+            },
+            {
+              text: 'LTRIM',
+              link: '/docs/commands/list/ltrim',
             },
             {
               text: 'RPUSH',
@@ -633,6 +940,14 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
             {
               text: 'HDEL',
               link: '/docs/commands/hash/hdel',
+            },
+            {
+              text: 'HINCRBY',
+              link: '/docs/commands/hash/hincrby',
+            },
+            {
+              text: 'HINCRBYFLOAT',
+              link: '/docs/commands/hash/hincrbyfloat',
             },
             {
               text: 'HEXISTS',
@@ -671,6 +986,10 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               link: '/docs/commands/hash/hsetnx',
             },
             {
+              text: 'HSCAN',
+              link: '/docs/commands/hash/hscan',
+            },
+            {
               text: 'HSTRLEN',
               link: '/docs/commands/hash/hstrlen',
             },
@@ -694,8 +1013,20 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               link: '/docs/commands/set/scard',
             },
             {
+              text: 'SDIFF',
+              link: '/docs/commands/set/sdiff',
+            },
+            {
+              text: 'SDIFFSTORE',
+              link: '/docs/commands/set/sdiffstore',
+            },
+            {
               text: 'SINTER',
               link: '/docs/commands/set/sinter',
+            },
+            {
+              text: 'SINTERSTORE',
+              link: '/docs/commands/set/sinterstore',
             },
             {
               text: 'SISMEMBER',
@@ -706,8 +1037,16 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               link: '/docs/commands/set/smembers',
             },
             {
+              text: 'SMOVE',
+              link: '/docs/commands/set/smove',
+            },
+            {
               text: 'SPOP',
               link: '/docs/commands/set/spop',
+            },
+            {
+              text: 'SRANDMEMBER',
+              link: '/docs/commands/set/srandmember',
             },
             {
               text: 'SREM',
@@ -721,16 +1060,24 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               text: 'SUNIONSTORE',
               link: '/docs/commands/set/sunionstore',
             },
+            {
+              text: 'SSCAN',
+              link: '/docs/commands/set/sscan',
+            },
           ]
         },
         {
-          text: 'Sorted set',
+          text: 'Sorted Set',
           link: '/docs/commands/sortedSet',
           collapsed: true,
           items: [
             {
               text: 'ZADD',
               link: '/docs/commands/sortedSet/zadd',
+            },
+            {
+              text: 'ZINCRBY',
+              link: '/docs/commands/sortedSet/zincrby',
             },
             {
               text: 'ZCARD',
@@ -745,12 +1092,76 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
               link: '/docs/commands/sortedSet/zrank',
             },
             {
+              text: 'ZREVRANK',
+              link: '/docs/commands/sortedSet/zrevrank',
+            },
+            {
               text: 'ZREM',
               link: '/docs/commands/sortedSet/zrem',
             },
             {
               text: 'ZSCORE',
               link: '/docs/commands/sortedSet/zscore',
+            },
+            {
+              text: 'ZREVRANGE',
+              link: '/docs/commands/sortedSet/zrevrange',
+            },
+            {
+              text: 'ZRANGE',
+              link: '/docs/commands/sortedSet/zrange',
+            },
+            {
+              text: 'ZLEXCOUNT',
+              link: '/docs/commands/sortedSet/zlexcount',
+            },
+            {
+              text: 'ZRANGEBYSCORE',
+              link: '/docs/commands/sortedSet/zrangebyscore',
+            },
+            {
+              text: 'ZREVRANGEBYSCORE',
+              link: '/docs/commands/sortedSet/zrevrangebyscore',
+            },
+            {
+              text: 'ZRANGEBYLEX',
+              link: '/docs/commands/sortedSet/zrangebylex',
+            },
+            {
+              text: 'ZREVRANGEBYLEX',
+              link: '/docs/commands/sortedSet/zrevrangebylex',
+            },
+            {
+              text: 'ZREMRANGEBYRANK',
+              link: '/docs/commands/sortedSet/zremrangebyrank',
+            },
+            {
+              text: 'ZREMRANGEBYSCORE',
+              link: '/docs/commands/sortedSet/zremrangebyscore',
+            },
+            {
+              text: 'ZREMRANGEBYLEX',
+              link: '/docs/commands/sortedSet/zremrangebylex',
+            },
+            {
+              text: 'ZPOPMIN',
+              link: '/docs/commands/sortedSet/zpopmin',
+            },
+            {
+              text: 'ZPOPMAX',
+              link: '/docs/commands/sortedSet/zpopmax',
+            },
+            {
+              text: 'ZSCAN',
+              link: '/docs/commands/sortedSet/zscan',
+            },
+            {
+              text: 'ZUNIONSTORE',
+              link: '/docs/commands/sortedSet/zunionstore',
+            },
+            {
+              text: 'ZINTERSTORE',
+              link: '/docs/commands/sortedSet/zinterstore',
             },
           ]
         },
@@ -774,7 +1185,42 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'Generic',
+          text: 'Geo',
+          link: '/docs/commands/geo',
+          collapsed: true,
+          items: [
+            {
+              text: 'GEOADD',
+              link: '/docs/commands/geo/geoadd',
+            },
+            {
+              text: 'GEOADDJSON',
+              link: '/docs/commands/geo/geoaddjson',
+            },
+            {
+              text: 'GEOPOS',
+              link: '/docs/commands/geo/geopos',
+            },
+            {
+              text: 'GEODIST',
+              link: '/docs/commands/geo/geodist',
+            },
+            {
+              text: 'GEORADIUS',
+              link: '/docs/commands/geo/georadius',
+            },
+            {
+              text: 'GEORADIUSBYMEMBER',
+              link: '/docs/commands/geo/georadiusbymember',
+            },
+            {
+              text: 'GEOHASH',
+              link: '/docs/commands/geo/geohash',
+            },
+          ]
+        },
+        {
+          text: 'Connection',
           link: '/docs/commands/generic',
           collapsed: true,
           items: [
@@ -800,24 +1246,71 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
             },
           ]
         },
+        {
+          text: 'Server',
+          link: '/docs/commands/server',
+          collapsed: true,
+          items: [
+            {
+              text: 'DBSIZE',
+              link: '/docs/commands/server/dbsize',
+            },
+            {
+              text: 'INFO',
+              link: '/docs/commands/server/info',
+            },
+            {
+              text: 'FLUSHALL',
+              link: '/docs/commands/server/flushall',
+            },
+            {
+              text: 'FLUSHDB',
+              link: '/docs/commands/server/flushdb',
+            },
+            {
+              text: 'SAVE',
+              link: '/docs/commands/server/save',
+            },
+            {
+              text: 'BGSAVE',
+              link: '/docs/commands/server/bgsave',
+            },
+          ]
+        },
       ],
     },
     {
-      text: 'Application Guides',
+      text: 'Clients',
       items: [
         {
-          text: 'Using Rudis in Rust',
+          text: 'Rust',
           link: '/docs/guides/rust',
         },
         {
-          text: 'Using Rudis in Java',
+          text: 'Java',
           link: '/docs/guides/java',
+        },
+        {
+          text: 'Go',
+          link: '/docs/guides/go',
+        },
+        {
+          text: 'PHP',
+          link: '/docs/guides/php',
+        },
+        {
+          text: 'Python',
+          link: '/docs/guides/python',
         },
       ],
     },
     {
       text: 'Advanced',
       items: [
+        {
+          text: 'Protocol Spec',
+          link: '/docs/guides/protocolSpec',
+        },
         {
           text: 'Persistence',
           link: '/docs/advance/persistence',
@@ -833,6 +1326,15 @@ function enSidebar(): DefaultTheme.SidebarItem[] {
         {
           text: 'Replication',
           link: '/docs/advance/replication',
+        },
+      ],
+    },
+    {
+      text: 'Performance',
+      items: [
+        {
+          text: 'Benchmark',
+          link: '/docs/perf/benchmark',
         },
       ],
     }

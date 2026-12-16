@@ -2,9 +2,11 @@ use std::str::FromStr;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Parser;
 
-#[derive(Parser)]
+#[derive(Parser, Clone)]
 #[command(version, author, about, long_about = None)]
 pub struct Args {
 
@@ -71,7 +73,7 @@ pub struct Args {
     pub maxclients: usize,
 
     /// Web 管理界面端口
-    #[arg(long, default_value = "8080")]
+    #[arg(long, default_value = "7379")]
     pub webport: u16,
 
     /// Web 管理界面用户名
@@ -83,7 +85,33 @@ pub struct Args {
     pub webpass: String,
 }
 
+// ── 进程级快照与启动锚点（#3b INFO 真实化）──
+// INFO 经 DB actor 分发（db.rs apply）没有 args 上下文，改 apply 签名波及面大；
+// 以 OnceLock 快照做最小侵入：main 解析完配置即发布，INFO 读真实运行配置。
+static ARGS_SNAPSHOT: OnceLock<Args> = OnceLock::new();
+static BOOT_EPOCH_MS: OnceLock<u64> = OnceLock::new();
+
 impl Args {
+    /// main() 解析完配置后第一时间调用：发布配置快照 + 记录启动时刻锚点
+    pub fn publish_snapshot(&self) {
+        let _ = ARGS_SNAPSHOT.set(self.clone());
+        let ms = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0);
+        let _ = BOOT_EPOCH_MS.set(ms);
+    }
+
+    /// 进程启动时发布的配置快照（未发布时 None，如单元测试直调）
+    pub fn snapshot() -> Option<&'static Args> {
+        ARGS_SNAPSHOT.get()
+    }
+
+    /// 进程启动至今的毫秒数
+    pub fn uptime_ms() -> u64 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0);
+        now.saturating_sub(BOOT_EPOCH_MS.get().copied().unwrap_or(now))
+    }
+
 
     pub fn is_master(&self) -> bool {
         self.replicaof.is_none()
@@ -134,12 +162,23 @@ impl Args {
         }
         
         // save - 只有在命令行未设置时才使用配置文件的值
+        // 配置文件格式与 Redis 一致：save <seconds> <changes>（空格分隔，按对解析，支持一行多条规则）
         if self.save.is_empty() {
             if let Some(save_rules) = config_map.get("save") {
-                self.save = save_rules
-                    .split_whitespace()
-                    .filter_map(|s| SaveRule::from_str(s).ok())
-                    .collect();
+                let tokens: Vec<&str> = save_rules.split_whitespace().collect();
+                let mut rules = Vec::new();
+                for pair in tokens.chunks(2) {
+                    if pair.len() == 2 {
+                        if let (Ok(seconds), Ok(changes)) =
+                            (pair[0].parse::<u64>(), pair[1].parse::<u64>())
+                        {
+                            rules.push(SaveRule { seconds, changes });
+                        }
+                    }
+                }
+                if !rules.is_empty() {
+                    self.save = rules;
+                }
             }
         }
         
@@ -213,7 +252,7 @@ impl Args {
         }
 
         // webport
-        if self.webport == 8080 {
+        if self.webport == 7379 {
             if let Some(wp) = config_map.get("webport") {
                 if let Ok(port) = wp.parse() {
                     self.webport = port;

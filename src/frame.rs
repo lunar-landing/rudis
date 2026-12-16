@@ -94,29 +94,55 @@ impl Frame {
     /**
      * 解析粘连的多个命令帧
      *
+     * 说明：
+     * - 假设传入的 bytes 是完整的数据（通常用于测试或一次性读取的场景）
+     * - 如果最后一部分数据不是一个完整的帧，将会被忽略，而不是强行解析
+     *
      * @param bytes 二进制数据
      */
     pub fn parse_multiple_frames(bytes: &[u8]) -> Result<Vec<Frame>, Error> {
         let mut frames = Vec::new();
         let mut position = 0;
-        
+
         while position < bytes.len() {
-            // 查找下一个完整的命令帧
-            if let Some(frame_end) = Frame::find_frame_end(&bytes[position..]) {
-                let frame_bytes = &bytes[position..position + frame_end];
-                let frame = Frame::parse_from_bytes(frame_bytes)?;
-                frames.push(frame);
-                position += frame_end;
-            } else {
-                // 如果找不到完整的帧结束位置，将剩余的数据作为最后一个帧处理
-                let frame_bytes = &bytes[position..];
-                let frame = Frame::parse_from_bytes(frame_bytes)?;
-                frames.push(frame);
-                break;
+            match Frame::parse_next_frame(&bytes[position..])? {
+                Some((frame, frame_len)) => {
+                    frames.push(frame);
+                    position += frame_len;
+                }
+                None => {
+                    // 没有足够的数据解析出下一个完整帧，直接结束循环
+                    break;
+                }
             }
         }
-        
+
         Ok(frames)
+    }
+
+    /**
+     * 从给定的字节切片中解析出第一个完整的命令帧
+     *
+     * 返回值：
+     * - Ok(Some((frame, used_len)))：成功解析出一个完整帧，其中 used_len 表示该帧占用的字节长度
+     * - Ok(None)：当前字节数据不足以构成一个完整帧，需要继续读取更多数据
+     * - Err(e)：数据格式有问题，无法解析
+     *
+     * @param bytes 二进制数据
+     */
+    pub fn parse_next_frame(bytes: &[u8]) -> Result<Option<(Frame, usize)>, Error> {
+        if bytes.is_empty() {
+            return Ok(None);
+        }
+
+        if let Some(frame_end) = Frame::find_frame_end(bytes) {
+            let frame_bytes = &bytes[..frame_end];
+            let frame = Frame::parse_from_bytes(frame_bytes)?;
+            Ok(Some((frame, frame_end)))
+        } else {
+            // 当前数据还不足以构成一个完整的帧
+            Ok(None)
+        }
     }
     
     /**
@@ -358,25 +384,61 @@ impl Frame {
      *
      * @param bytes 二进制
      */
-    fn  parse_array(bytes: &[u8]) -> Result<Frame, Error> {
-        let mut frames = Vec::new();
-        let mut start = 0;
+    fn parse_array(bytes: &[u8]) -> Result<Frame, Error> {
+        // 找到数组头 *N\r\n 的结束位置
+        let header_end = match bytes.iter().position(|&b| b == b'\r') {
+            Some(pos) if pos + 1 < bytes.len() && bytes[pos + 1] == b'\n' => pos + 2,
+            _ => return Err(Error::msg("Invalid array header: missing CRLF")),
+        };
 
-        for (i, &item) in bytes.iter().enumerate() {
+        // 解析数组元素个数 N
+        let count_str = std::str::from_utf8(&bytes[1..header_end - 2]).map_err(|_| Error::msg("Invalid UTF-8 in array header"))?;
+        let count: usize = count_str.parse().map_err(|_| Error::msg(format!("Invalid array length: {}", count_str)))?;
 
-            if item == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+        let mut frames = Vec::with_capacity(count);
+        let mut pos = header_end;
 
-                let part = match std::str::from_utf8(&bytes[start..i]) {
-                    Ok(v) => v,
-                    Err(_) => return Err(Error::msg("Invalid UTF-8 sequence")),
-                };
-
-                if !((part.starts_with('*') && part.len()!= 1) || part.starts_with('$')) {
-                    frames.push(Frame::BulkString(part.to_string()));
-                }
-
-                start = i + 2;
+        // 逐个按 $L\r\n<content>\r\n 格式读取 N 个 bulk string 元素
+        for _ in 0..count {
+            // 每个元素必须以 '$' 开头
+            if pos >= bytes.len() || bytes[pos] != b'$' {
+                return Err(Error::msg("Expected bulk string prefix '$'"));
             }
+
+            // 找到长度行 $L\r\n 的结束位置
+            let len_end = match bytes[pos..].iter().position(|&b| b == b'\r') {
+                Some(offset) if pos + offset + 1 < bytes.len() && bytes[pos + offset + 1] == b'\n' => {
+                    pos + offset + 2
+                }
+                _ => return Err(Error::msg("Invalid bulk string header: missing CRLF")),
+            };
+
+            // 解析内容长度 L
+            let len_str = std::str::from_utf8(&bytes[pos + 1..len_end - 2])
+                .map_err(|_| Error::msg("Invalid UTF-8 in bulk string header"))?;
+
+            // 处理 null bulk string ($-1\r\n)
+            if len_str == "-1" {
+                frames.push(Frame::Null);
+                pos = len_end;
+                continue;
+            }
+
+            let content_len: usize = len_str.parse().map_err(|_| Error::msg(format!("Invalid bulk string length: {}", len_str)))?;
+            let content_start = len_end;
+            let content_end = content_start + content_len;
+
+            // 验证结尾的 \r\n
+            if content_end + 2 > bytes.len()
+                || bytes[content_end] != b'\r'
+                || bytes[content_end + 1] != b'\n'
+            {
+                return Err(Error::msg("Incomplete bulk string data or missing CRLF terminator"));
+            }
+
+            let content = std::str::from_utf8(&bytes[content_start..content_end]).map_err(|_| Error::msg("Invalid UTF-8 in bulk string content"))?;
+            frames.push(Frame::BulkString(content.to_string()));
+            pos = content_end + 2;
         }
 
         Ok(Frame::Array(frames))

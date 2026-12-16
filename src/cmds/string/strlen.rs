@@ -30,7 +30,7 @@ impl Strlen {
                         Ok(Frame::Integer(value.len() as i64))
                     },
                     _ => {
-                        Ok(Frame::Error("Type parsing error".to_string()))
+                        Ok(Frame::Error("WRONGTYPE Operation against a key holding the wrong kind of value".to_string()))
                     }
                 }
             },

@@ -23,27 +23,31 @@ impl Srem {
     }
 
     pub fn apply(self, db: &mut Db) -> Result<Frame, Error> {
+        let mut removed_count = 0;
+        let mut now_empty = false;
         match db.records.get_mut(&self.key) {
             Some(structure) => {
                 match structure {
                     Structure::Set(set) => {
-                        let mut removed_count = 0;
                         for member in &self.members {
                             if set.remove(member) {
                                 removed_count += 1;
                             }
                         }
-                        Ok(Frame::Integer(removed_count as i64))
+                        now_empty = set.is_empty();
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
-                        Ok(Frame::Error(f.to_string()))
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
+                        return Ok(Frame::Error(f.to_string()));
                     }
                 }
             },
-            None => {
-                Ok(Frame::Integer(0))
-            }
+            None => {}
         }
+        // B19 对齐 redis：容器删空即删键
+        if now_empty {
+            db.remove(&self.key);
+        }
+        Ok(Frame::Integer(removed_count as i64))
     }
 }

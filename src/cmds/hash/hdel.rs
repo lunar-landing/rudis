@@ -25,30 +25,31 @@ impl Hdel {
     }
 
     pub fn apply(self, db: &mut Db) -> Result<Frame, Error> {
+        let mut deleted_count = 0;
+        let mut now_empty = false;
         match db.get_mut(&self.key) {
             Some(structure) => {
                 match structure {
                     Structure::Hash(hash) => {
-
-                        let mut deleted_count = 0;
-
                         for field in &self.fields {
                             if hash.remove(field).is_some() {
                                 deleted_count += 1;
                             }
                         }
-
-                        Ok(Frame::Integer(deleted_count as i64))
+                        now_empty = hash.is_empty();
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
-                        Ok(Frame::Error(f.to_string()))
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
+                        return Ok(Frame::Error(f.to_string()));
                     }
                 }
             },
-            None => {
-                Ok(Frame::Integer(0))
-            }
+            None => {}
         }
+        // B19 对齐 redis：容器删空即删键（db.remove 会顺带清过期登记）
+        if now_empty {
+            db.remove(&self.key);
+        }
+        Ok(Frame::Integer(deleted_count as i64))
     }
 }

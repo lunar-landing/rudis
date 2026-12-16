@@ -35,6 +35,10 @@ impl Setex {
             Ok(s) => s,
             Err(_) => return Err(Error::msg("ERR value is not an integer or out of range")),
         };
+        if seconds == 0 {
+            // 对齐 Redis：0 秒过期视为调用方错误
+            return Err(Error::msg("ERR invalid expire time in setex"));
+        }
 
         Ok(Setex {
             key: final_key,

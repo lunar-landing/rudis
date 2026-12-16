@@ -14,7 +14,9 @@ pub struct Session {
     current_db: usize,
     role: SessionRole,
     in_transaction: bool,
-    transaction_frames: Vec<Frame>
+    transaction_frames: Vec<Frame>,
+    // 对齐 redis CLIENT_DIRTY_EXEC：事务队列期收过坏命令的标记
+    transaction_dirty: bool
 }
 
 impl Session {
@@ -29,7 +31,8 @@ impl Session {
             connection,
             role: SessionRole::Other,
             in_transaction: false,
-            transaction_frames: Vec::new()
+            transaction_frames: Vec::new(),
+            transaction_dirty: false
         }
     }
     
@@ -87,9 +90,18 @@ impl Session {
         &self.transaction_frames
     }
 
+    pub fn mark_transaction_dirty(&mut self) {
+        self.transaction_dirty = true;
+    }
+
+    pub fn is_transaction_dirty(&self) -> bool {
+        self.transaction_dirty
+    }
+
     pub fn clear_transaction(&mut self) {
         self.in_transaction = false;
         self.transaction_frames.clear();
+        self.transaction_dirty = false;
     }
 
     pub fn get_transaction_frames_mut(&mut self) -> &mut Vec<Frame> {

@@ -13,6 +13,7 @@ use tokio::sync::{
 use crate::{command::Command, frame::Frame, tools::pattern};
 use crate::store::hyperloglog::HyperLogLog;
 use crate::store::sorted_set::SortedSet;
+use crate::store::geo::Geo;
 
 // 数据库快照数据结构
 #[derive(Clone, Encode, Decode)]
@@ -57,6 +58,7 @@ pub enum Structure {
     List(Vec<String>),
     Json(String),  // 使用字符串存储JSON数据
     HyperLogLog(HyperLogLog),
+    Geo(Geo),
 }
 
 #[derive(Clone, Encode, Decode)]
@@ -120,7 +122,8 @@ impl Db {
                         Ok(f) => {
                             let _ = sender.send(f);
                         },
-                        Err(e) => eprintln!("Error applying command: {:?}", e),
+                        // apply 返回 Err 时，把错误文案作为 -ERR 回复帧正常回传（对齐 Redis）
+                        Err(e) => { let _ = sender.send(Frame::Error(format!("{}", e))); },
                     }
                 },
                 Some(DatabaseMessage::CleanExpired) => {
@@ -248,9 +251,30 @@ impl Db {
             Command::Sscan(sscan) => sscan.apply(self),
             Command::Msetnx(msetnx) => msetnx.apply(self),
             Command::Zrange(zrange) => zrange.apply(self),
+            Command::Zrevrange(zrevrange) => zrevrange.apply(self),
+            Command::Zrevrank(zrevrank) => zrevrank.apply(self),
+            Command::Zrangebyscore(zrangebyscore) => zrangebyscore.apply(self),
+            Command::Zrevrangebyscore(zrevrangebyscore) => zrevrangebyscore.apply(self),
+            Command::Zrangebylex(zrangebylex) => zrangebylex.apply(self),
+            Command::Zrevrangebylex(zrevrangebylex) => zrevrangebylex.apply(self),
+            Command::Zremrangebyrank(zremrangebyrank) => zremrangebyrank.apply(self),
+            Command::Zremrangebyscore(zremrangebyscore) => zremrangebyscore.apply(self),
+            Command::Zremrangebylex(zremrangebylex) => zremrangebylex.apply(self),
+            Command::Zpopmin(zpopmin) => zpopmin.apply(self),
+            Command::Zpopmax(zpopmax) => zpopmax.apply(self),
+            Command::Zscan(zscan) => zscan.apply(self),
+            Command::Zunionstore(zunionstore) => zunionstore.apply(self),
+            Command::Zinterstore(zinterstore) => zinterstore.apply(self),
             Command::Pfadd(pfadd) => pfadd.apply(self),
             Command::Pfcount(pfcount) => pfcount.apply(self),
             Command::Pfmerge(pfmerge) => pfmerge.apply(self),
+            Command::Geoadd(geoadd) => geoadd.apply(self),
+            Command::GeoaddJson(geoadd_json) => geoadd_json.apply(self),
+            Command::Geopos(geopos) => geopos.apply(self),
+            Command::Geodist(geodist) => geodist.apply(self),
+            Command::Geohash(geohash) => geohash.apply(self),
+            Command::Georadius(georadius) => georadius.apply(self),
+            Command::Georadiusbymember(georadiusbymember) => georadiusbymember.apply(self),
             _ => Err(Error::msg("Unknown command")),
         }
     }
@@ -294,6 +318,11 @@ impl Db {
     pub fn expire(&mut self, key: String, ttl: u64) {
         let expire_time = SystemTime::now() + std::time::Duration::from_millis(ttl);
         self.expire_records.insert(key, expire_time);
+    }
+
+    /// 清除键的过期登记（SET/MSET/GETSET 等整体覆盖语义使用，对齐 Redis：覆盖后旧 TTL 失效）
+    pub fn clear_expire(&mut self, key: &str) {
+        self.expire_records.remove(key);
     }
 
     /**
@@ -389,14 +418,15 @@ impl Db {
      * @param pattern 模式
      * @return 符合模式的所有键的列表
      */
-    pub fn keys(&self, pattern: &str) -> Vec<String> {
+    pub fn keys(&self, pattern: &str) -> Result<Vec<String>, ()> {
         // 特殊情况优化：如果模式是 "*"，直接返回所有键
         if pattern == "*" {
-            return self.records.keys().cloned().collect();
+            return Ok(self.records.keys().cloned().collect());
         }
-        
-        // 对于其他模式，使用过滤器
-        self.records.keys().filter(|key| pattern::is_match(key, pattern)).cloned().collect()
+
+        // 对于其他模式，使用过滤器；模式非法 → Err 由命令层转错误帧（B14：禁 panic 进 DB actor）
+        let matcher = pattern::glob_matcher(pattern)?;
+        Ok(self.records.keys().filter(|key| matcher(key)).cloned().collect())
     }
 
     /**

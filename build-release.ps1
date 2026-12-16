@@ -38,6 +38,7 @@ $windowsDir = "release\rudis-$version-windows-x86_64-msvc"
 New-Item -ItemType Directory -Path $windowsDir -Force | Out-Null
 Copy-Item "target\x86_64-pc-windows-msvc\release\rudis-server.exe" "$windowsDir\"
 Copy-Item "config\rudis.conf" "$windowsDir\"
+Copy-Item "static" "$windowsDir\static" -Recurse
 Write-Host "Windows MSVC版本已复制到: $windowsDir" -ForegroundColor Green
 
 # 2. 尝试构建Windows GNU版本（可选）
@@ -52,6 +53,7 @@ if ($LASTEXITCODE -ne 0) {
     New-Item -ItemType Directory -Path $windowsGnuDir -Force | Out-Null
     Copy-Item "target\x86_64-pc-windows-gnu\release\rudis-server.exe" "$windowsGnuDir\"
     Copy-Item "config\rudis.conf" "$windowsGnuDir\"
+    Copy-Item "static" "$windowsGnuDir\static" -Recurse
     Write-Host "Windows GNU版本已复制到: $windowsGnuDir" -ForegroundColor Green
 }
 
@@ -68,6 +70,7 @@ $linuxDir = "release\rudis-$version-linux-x86_64-musl"
 New-Item -ItemType Directory -Path $linuxDir -Force | Out-Null
 Copy-Item "target\x86_64-unknown-linux-musl\release\rudis-server" "$linuxDir\"
 Copy-Item "config\rudis.conf" "$linuxDir\"
+Copy-Item "static" "$linuxDir\static" -Recurse
 Write-Host "Linux版本已复制到: $linuxDir" -ForegroundColor Green
 
 # 4. 创建压缩包

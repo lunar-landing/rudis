@@ -6,14 +6,14 @@
 
 <br />
 
-[ROADMAP 2025](https://github.com/sleeprite/rudis/issues/11)
+[ROADMAP 2026](./ROADMAP-2026.md)
 
-[Github](https://github.com/sleeprite/rudis) | [Gitee](https://gitee.com/Jmysy/rudis) | [Packages](./release) | [Docker](https://github.com/sleeprite/rudis/blob/master/docker/README.md) 
+[Github](https://github.com/lunar-landing/rudis) | [Gitee](https://gitee.com/lunarlanding/rudis) | [Packages](./release) | [Docker](https://github.com/lunar-landing/rudis/blob/master/docker/README.md) 
 
-<a href='https://gitee.com/rudis/rudis/stargazers'><img src='https://gitee.com/rudis/rudis/badge/star.svg?theme=gvp' alt='star'/></a>
+<a href='https://gitee.com/lunarlanding/rudis/stargazers'><img src='https://gitee.com/lunarlanding/rudis/badge/star.svg?theme=gvp' alt='star'/></a>
 <a href="https://gitcode.com/rudis/rudis/stargazers"><img src="https://gitcode.com/rudis/rudis/star/badge.svg"/></a>
-<a href="https://github.com/sleeprite/rudis"><img src="https://img.shields.io/github/stars/sleeprite/rudis?style=flat-square&logo=GitHub"/></a>
-<a href="https://github.com/sleeprite/rudis/blob/master/LICENSE"><img src="https://img.shields.io/github/license/sleeprite/rudis.svg?style=flat-square"/></a>
+<a href="https://github.com/lunar-landing/rudis"><img src="https://img.shields.io/github/stars/lunar-landing/rudis?style=flat-square&logo=GitHub"/></a>
+<a href="https://github.com/lunar-landing/rudis/blob/master/LICENSE"><img src="https://img.shields.io/github/license/lunar-landing/rudis.svg?style=flat-square"/></a>
 
 <h4>高 性 能 内 存 数 据 库 </h4>
 
@@ -35,58 +35,13 @@ Rudis 是一个采用 Rust 语言编写得高性能键值存储系统，旨在�
 - 提供 Docker 部署方式。
 - 兼容 RESP 协议规范。
 
-## 更新日志
-
-### v0.4.0
-
-- 新增 List 数据结构 Blpop、Brpop 命令。 
-- 新增 Hash 数据结构 HSCAN 命令，支持 MATCH 和 COUNT 参数。
-- 新增 String 数据结构 SETEX、PSETEX、SETNX、SETBIT、GETBIT、BITCOUNT、BITOP 命令。
-- 新增 Set 数据结构 SRANDMEMBER、SDIFFSTORE、SINTERSTORE、SMOVE 命令。
-- 新增 HyperLogLog 数据结构及 PFADD、PFCOUNT、PFMERGE 命令。
-- 重构 SortedSet 底层实现，采用 HashMap + SkipList 架构提升性能，并支持 bincode 序列化。
-- 修复 SETEX/PSETEX 过期记录清理逻辑以及系统时间倒退导致的 RDB 调度 Panic 问题。
-
-### v0.3.0
-
-- 新增 List 数据结构 Lrem 命令。
-- 新增 String 数据结构 Msetnx 命令。
-- 新增 Hash 数据结构 Hincrby、Hincrbyfloat 命令。
-- 新增 SortedSet 数据结构 zrange、Zincrby、Zlexcount 命令。
-- 新增 webport、webuser、webpass 参数，嵌入 Web UI，提供可视化支持。
-- 修复 TTL 命令，在键不存在或未设置过期时间时，返回 Integer 0 的问题。
-- 移除 tempfile、serde_json 依赖包。
-
-### v0.2.0
-
-- 新增 Scan、Ltrim 命令。
-- 新增 maxclients 配置, 限制客户端连接数量。
-- 新增 appendsync 配置，配置 AOF 持久化的执行策略。
-- 新增 Set 类型 Sscan、Sdiff、Setrange 命令。
-- 优化 Keys 命令算法，提升 88%-99.55 % 性能。
-- 兼容 Redis-insight 的 Set 预览问题。
-
-### v0.1.0
-
-- 升级 Tokio 至 1.48.0 版本。
-- 适配 redis-rust 1.0.0-rc.1 版本。
-- 升级线程模型，由 shared-everything 架构替换为 shared-nothing 架构。
-- 修复 redis-insight 可视化工具无法正常连接的问题。
-- 新增事务功能，支持 exec、multi、discard 命令。
-- 优化 loglevel=debug 模式下的日志打印。
-- 优化 RESP 解析器，解决命令粘包问题。
-- 新增 replication 主从复制模式。
-- 重构 RDB 持久化底层逻辑。
-- 新增超多 tests 测试用例。
-- 新增 43 个命令。
-
 ## 快速入门
 
 
 ```
 
          /\_____/\
-        /  o   o  \          Rudis 0.4.0
+        /  o   o  \          Rudis 0.5.0
        ( ==  ^  == )
         )         (          Bind: 6379 PID: 40252
        (           )
@@ -126,11 +81,17 @@ start rudis-server.exe --port 6379
 
 ```sh 
 // docker 常规启动
-docker run -p 6379:6379 ghcr.io/sleeprite/rudis:latest
+docker run --rm -p 6379:6379 -p 7379:7379 ghcr.io/lunar-landing/rudis:latest
 
 // docker 指定参数启动
-docker run -p 6379:8848 ghcr.io/sleeprite/rudis:latest --port 8848
+docker run --rm -p 6379:8848 ghcr.io/lunar-landing/rudis:latest --port 8848
 ```
+
+> **安全提示**：镜像默认无密码启动（与 redis 官方镜像口径一致）。若端口需要暴露到公网或不可信网络，务必通过 `--requirepass` 设置访问密码：
+>
+> ```sh
+> docker run --rm -p 6379:6379 ghcr.io/lunar-landing/rudis:latest --requirepass YourStrongPassword
+> ```
 
 ## 配置说明
 
@@ -307,8 +268,8 @@ cargo clippy
 
 ## 开源共建
 
-Rudis 项目遵循 [GNU GENERAL PUBLIC LICENSE](https://github.com/sleeprite/rudis/blob/master/LICENSE) 开源协议，感谢这些优秀的 [Contributors](https://github.com/sleeprite/rudis/graphs/contributors)。
+Rudis 项目遵循 [GNU GENERAL PUBLIC LICENSE](https://github.com/lunar-landing/rudis/blob/master/LICENSE) 开源协议,感谢这些优秀的 [Contributors](https://github.com/lunar-landing/rudis/graphs/contributors)。
 
-<a href="https://github.com/sleeprite/rudis/graphs/contributors">
+<a href="https://github.com/lunar-landing/rudis/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=sleeprite/rudis" />
 </a>

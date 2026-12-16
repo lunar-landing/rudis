@@ -51,7 +51,8 @@ impl GetRange {
             Some(_) => return Err(Error::msg(
                 "WRONGTYPE Operation against a key holding the wrong kind of value"
             )),
-            None => return Ok(Frame::Null),
+            // 对齐 Redis：缺键回空串 $0，而非 nil $-1
+            None => return Ok(Frame::BulkString("".into())),
         };
 
         let len = value.len() as i64;

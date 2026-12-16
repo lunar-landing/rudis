@@ -33,8 +33,16 @@ impl Renamenx {
             return Ok(Frame::Integer(0));
         }
 
+        // B18 同构：TTL 随键搬家（NX 已保证 new_key 不存在，clear_expire 为防御性 no-op）
+        let old_expire = db.expire_records.remove(&self.old_key);
+        db.clear_expire(&self.new_key);
+
         if let Some(value) = db.remove(&self.old_key) {
             db.insert(self.new_key.clone(), value);
+        }
+
+        if let Some(expire_time) = old_expire {
+            db.expire_records.insert(self.new_key.clone(), expire_time);
         }
 
         Ok(Frame::Integer(1))

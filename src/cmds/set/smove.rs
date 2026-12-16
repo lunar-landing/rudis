@@ -34,7 +34,7 @@ impl Smove {
                         set.remove(&self.member)
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         return Ok(Frame::Error(f.to_string()));
                     }
                 }
@@ -47,6 +47,15 @@ impl Smove {
             return Ok(Frame::Integer(0));
         }
 
+        // B19 对齐 redis：源集合搬空后源键消亡（source == destination 时成员搬回自身，键必须保持）
+        if self.source != self.destination {
+            if let Some(Structure::Set(set)) = db.records.get(&self.source) {
+                if set.is_empty() {
+                    db.remove(&self.source);
+                }
+            }
+        }
+
         // add members to the target collection
         match db.records.get_mut(&self.destination) {
             Some(structure) => {
@@ -57,7 +66,7 @@ impl Smove {
                         Ok(Frame::Integer(1))
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         Ok(Frame::Error(f.to_string()))
                     }
                 }

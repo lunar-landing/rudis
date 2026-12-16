@@ -34,8 +34,10 @@ impl Hincrby {
                         // 尝试将当前值解析为整数
                         match current_value.parse::<i64>() {
                             Ok(num) => {
-                                // 计算新值
-                                let new_value = num + self.increment;
+                                // 计算新值（对齐 Redis：i64 边界报错并保留原值）
+                                let new_value = num.checked_add(self.increment).ok_or_else(|| {
+                                    Error::msg("ERR increment or decrement would overflow")
+                                })?;
                                 
                                 // 更新哈希表中的值
                                 hash.insert(self.field, new_value.to_string());
@@ -52,7 +54,7 @@ impl Hincrby {
                     },
                     _ => {
                         // 键存在但不是哈希类型
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         Ok(Frame::Error(f.to_string()))
                     }
                 }

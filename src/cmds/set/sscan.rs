@@ -50,13 +50,17 @@ impl Sscan {
         // 默认返回数量为 10
         let count = self.count.unwrap_or(10) as usize;
 
+        // B14: 模式不可编译时回带内错误帧，禁 panic 进 DB actor
+        let matcher = pattern::glob_matcher(&pattern)
+            .map_err(|_| Error::msg("ERR value is not a valid Glob-style pattern"))?;
+
         match db.records.get(&self.key) {
             Some(structure) => {
                 match structure {
                     Structure::Set(set) => {
                         // 获取所有匹配的成员
                         let matched_members: Vec<String> = set.iter()
-                            .filter(|member| pattern::is_match(member, &pattern))
+                            .filter(|member| matcher(member))
                             .cloned()
                             .collect();
 
@@ -81,14 +85,15 @@ impl Sscan {
                         // 构造返回结果：第一个元素是游标，第二个元素是成员数组
                         let members_frames: Vec<Frame> = members_to_return.into_iter().map(Frame::BulkString).collect();
                         let result_array = vec![
-                            Frame::Integer(next_cursor as i64),
+                            // B3: 游标对齐 redis bulk string 类型
+                            Frame::BulkString(next_cursor.to_string()),
                             Frame::Array(members_frames),
                         ];
 
                         Ok(Frame::Array(result_array))
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         Ok(Frame::Error(f.to_string()))
                     }
                 }

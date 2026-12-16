@@ -1,4 +1,5 @@
 use anyhow::Error;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     cmds::{
@@ -14,12 +15,22 @@ use crate::{
             sadd::Sadd, scard::Scard, sdiff::Sdiff, sinter::Sinter, sismember::Sismember, smembers::Smembers, spop::Spop, srem::Srem, sscan::Sscan, sunion::Sunion, sunionstore::Sunionstore, srandmember::Srandmember, sdiffstore::Sdiffstore, sinterstore::Sinterstore, smove::Smove
         }, sorted_set::{
             zadd::Zadd, zcard::Zcard, zcount::Zcount, zincrby::Zincrby, zlexcount::Zlexcount, zrank::Zrank, zrem::Zrem, zscore::Zscore, zrange::Zrange,
+            zrevrange::Zrevrange, zrevrank::Zrevrank,
+            zrangebyscore::Zrangebyscore, zrevrangebyscore::Zrevrangebyscore,
+            zrangebylex::Zrangebylex, zrevrangebylex::Zrevrangebylex,
+            zremrangebyrank::Zremrangebyrank, zremrangebyscore::Zremrangebyscore, zremrangebylex::Zremrangebylex,
+            zpopmin::Zpopmin, zpopmax::Zpopmax,
+            zscan::Zscan,
+            zunionstore::Zunionstore, zinterstore::Zinterstore,
         }, string::{
             append::Append, decr::Decr, decrby::Decrby, get::Get, getrange::GetRange, getset::GetSet, incr::Incr, incrby::Incrby, incrbyfloat::IncrbyFloat, mget::Mget, mset::Mset, msetnx::Msetnx, set::Set, setrange::SetRange, strlen::Strlen, setex::Setex, psetex::Psetex, setnx::Setnx, setbit::Setbit, getbit::Getbit, bitcount::Bitcount, bitop::Bitop
         }, transaction::{
             discard::Discard, exec::Exec, multi::Multi
-        }, hyperloglog::{
+        },         hyperloglog::{
             pfadd::Pfadd, pfcount::Pfcount, pfmerge::Pfmerge
+        },         geo::{
+            geoadd::Geoadd, geoadd_json::GeoaddJson, geodist::Geodist, geohash::Geohash,
+            geopos::Geopos, georadius::Georadius, georadiusbymember::Georadiusbymember,
         }, unknown::Unknown
     },
     frame::Frame,
@@ -113,6 +124,20 @@ pub enum Command {
     Zrank(Zrank),
     Zrem(Zrem),
     Zrange(Zrange),
+    Zrevrange(Zrevrange),
+    Zrevrank(Zrevrank),
+    Zrangebyscore(Zrangebyscore),
+    Zrevrangebyscore(Zrevrangebyscore),
+    Zrangebylex(Zrangebylex),
+    Zrevrangebylex(Zrevrangebylex),
+    Zremrangebyrank(Zremrangebyrank),
+    Zremrangebyscore(Zremrangebyscore),
+    Zremrangebylex(Zremrangebylex),
+    Zpopmin(Zpopmin),
+    Zpopmax(Zpopmax),
+    Zscan(Zscan),
+    Zunionstore(Zunionstore),
+    Zinterstore(Zinterstore),
     Incrby(Incrby),
     Decrby(Decrby),
     Echo(Echo),
@@ -140,9 +165,88 @@ pub enum Command {
     Pfadd(Pfadd),
     Pfcount(Pfcount),
     Pfmerge(Pfmerge),
+    // GEO 命令
+    Geoadd(Geoadd),
+    GeoaddJson(GeoaddJson),
+    Geopos(Geopos),
+    Geodist(Geodist),
+    Geohash(Geohash),
+    Georadius(Georadius),
+    Georadiusbymember(Georadiusbymember),
 }
+
+/// 相对 TTL → 绝对时间戳(EXPIRE/PEXPIRE/SETEX/PSETEX/SET EX|PX):
+/// 解析时即转为绝对,使运行语义与 AOF 落盘一致,
+/// 修复重启重放「重新计时」导致的过期 key 复活与 TTL 顺延。
+/// 其余帧原样返回。
+pub(crate) fn absolutize_relative_expiry(frame: Frame) -> Frame {
+    // B17: 锚点直接取毫秒。as_secs()*1000 会把本秒内已流逝的 0~999ms 抹掉，
+    // 所有相对 TTL 被静默扣寿（PEXPIRE 300 即死 / EXPIRE 1 → TTL 0）。
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64).unwrap_or(0);
+    if let Frame::Array(args) = &frame {
+        if args.len() >= 3 {
+            if let (Frame::BulkString(cmd), Frame::BulkString(ttl)) = (&args[0], &args[2]) {
+                // EXPIRE/PEXPIRE/SETEX/PSETEX:ttl 统一在第 3 参数位
+                let abs: Option<u64> = match cmd.to_uppercase().as_str() {
+                    // ttl<=0 不绝对化：EXPIRE/PEXPIRE 走自身删键语义，SETEX/PSETEX 由命令层拒绝 EX 0
+                    "EXPIRE"  => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_ms.saturating_add(s.saturating_mul(1000))),  // PEXPIREAT 毫秒
+                    "PEXPIRE" => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|ms| now_ms.saturating_add(ms)),                      // PEXPIREAT 毫秒
+                    "SETEX"   => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_ms.saturating_add(s.saturating_mul(1000))),   // PXAT 毫秒
+                    "PSETEX"  => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|ms| now_ms.saturating_add(ms)),
+                    _ => None,
+                };
+                if let Some(abs) = abs {
+                    return match cmd.to_uppercase().as_str() {
+                        "EXPIRE" | "PEXPIRE" => Frame::Array(vec![   // 统一 PEXPIREAT 毫秒绝对：EXPIREAT 秒粒度会二次截断
+                            Frame::BulkString("PEXPIREAT".into()),
+                            args[1].clone(),
+                            Frame::BulkString(abs.to_string().into()),
+                        ]),
+                        _ => Frame::Array(vec![                 // SETEX/PSETEX → SET key value PXAT <绝对毫秒>
+                            Frame::BulkString("SET".into()),
+                            args[1].clone(),
+                            args[3].clone(),
+                            Frame::BulkString("PXAT".into()),
+                            Frame::BulkString(abs.to_string().into()),
+                        ]),
+                    };
+                }
+            }
+        }
+        // SET k v EX|PX <ttl> → SET k v PXAT <abs>(SET 选项形态同样转绝对)
+        if args.len() >= 5 {
+            if let (Frame::BulkString(cmd), Frame::BulkString(opt), Frame::BulkString(ttl)) =
+                (&args[0], &args[3], &args[4])
+            {
+                if cmd.to_uppercase() == "SET" {
+                    // EX/PX ttl<=0 不绝对化：SET 解析层的零值校验拒绝并回 invalid expire time
+                    let abs: Option<u64> = match opt.to_uppercase().as_str() {
+                        "EX" => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|s| now_ms.saturating_add(s.saturating_mul(1000))),
+                        "PX" => ttl.parse::<u64>().ok().filter(|&s| s > 0).map(|ms| now_ms.saturating_add(ms)),
+                        _ => None,
+                    };
+                    if let Some(abs) = abs {
+                        let mut out = vec![
+                            args[0].clone(),
+                            args[1].clone(),
+                            args[2].clone(),
+                            Frame::BulkString("PXAT".into()),
+                            Frame::BulkString(abs.to_string().into()),
+                        ];
+                        for a in &args[5..] { out.push(a.clone()); }
+                        return Frame::Array(out);
+                    }
+                }
+            }
+        }
+    }
+    frame
+}
+
 impl Command {
     pub fn parse_from_frame(frame: Frame) -> Result<Self, Error> {
+        let frame = absolutize_relative_expiry(frame);
         let command_name = frame.get_arg(0).unwrap();
         let command = match command_name.to_uppercase().as_str() {
             "AUTH" => Command::Auth(Auth::parse_from_frame(frame)?),
@@ -230,6 +334,20 @@ impl Command {
             "ZRANK" => Command::Zrank(Zrank::parse_from_frame(frame)?),
             "ZLEXCOUNT" => Command::Zlexcount(Zlexcount::parse_from_frame(frame)?),
             "ZRANGE" => Command::Zrange(Zrange::parse_from_frame(frame)?),
+            "ZREVRANGE" => Command::Zrevrange(Zrevrange::parse_from_frame(frame)?),
+            "ZREVRANK" => Command::Zrevrank(Zrevrank::parse_from_frame(frame)?),
+            "ZRANGEBYSCORE" => Command::Zrangebyscore(Zrangebyscore::parse_from_frame(frame)?),
+            "ZREVRANGEBYSCORE" => Command::Zrevrangebyscore(Zrevrangebyscore::parse_from_frame(frame)?),
+            "ZRANGEBYLEX" => Command::Zrangebylex(Zrangebylex::parse_from_frame(frame)?),
+            "ZREVRANGEBYLEX" => Command::Zrevrangebylex(Zrevrangebylex::parse_from_frame(frame)?),
+            "ZREMRANGEBYRANK" => Command::Zremrangebyrank(Zremrangebyrank::parse_from_frame(frame)?),
+            "ZREMRANGEBYSCORE" => Command::Zremrangebyscore(Zremrangebyscore::parse_from_frame(frame)?),
+            "ZREMRANGEBYLEX" => Command::Zremrangebylex(Zremrangebylex::parse_from_frame(frame)?),
+            "ZPOPMIN" => Command::Zpopmin(Zpopmin::parse_from_frame(frame)?),
+            "ZPOPMAX" => Command::Zpopmax(Zpopmax::parse_from_frame(frame)?),
+            "ZSCAN" => Command::Zscan(Zscan::parse_from_frame(frame)?),
+            "ZUNIONSTORE" => Command::Zunionstore(Zunionstore::parse_from_frame(frame)?),
+            "ZINTERSTORE" => Command::Zinterstore(Zinterstore::parse_from_frame(frame)?),
             "INCRBY" => Command::Incrby(Incrby::parse_from_frame(frame)?),
             "INCRBYFLOAT" => Command::IncrbyFloat(IncrbyFloat::parse_from_frame(frame)?),
             "DECRBY" => Command::Decrby(Decrby::parse_from_frame(frame)?),
@@ -239,6 +357,8 @@ impl Command {
             "REPLCONF" => Command::Replconf(Replconf::parse_from_frame(frame)?),
             "LRANGE" => Command::Lrange(Lrange::parse_from_frame(frame)?),
             "PSYNC" => Command::Psync(Psync::parse_from_frame(frame)?),
+            "SAVE" => Command::Save(Save::parse_from_frame(frame)?),
+            "BGSAVE" => Command::Bgsave(Bgsave::parse_from_frame(frame)?),
             "GETSET" => Command::GetSet(GetSet::parse_from_frame(frame)?),
             "CLIENT" => Command::Client(Client::parse_from_frame(frame)?),
             "INFO" => Command::Info(Info::parse_from_frame(frame)?),
@@ -251,6 +371,13 @@ impl Command {
             "PFADD" => Command::Pfadd(Pfadd::parse_from_frame(frame)?),
             "PFCOUNT" => Command::Pfcount(Pfcount::parse_from_frame(frame)?),
             "PFMERGE" => Command::Pfmerge(Pfmerge::parse_from_frame(frame)?),
+            "GEOADDJSON" => Command::GeoaddJson(GeoaddJson::parse_from_frame(frame)?),
+            "GEOADD" => Command::Geoadd(Geoadd::parse_from_frame(frame)?),
+            "GEOPOS" => Command::Geopos(Geopos::parse_from_frame(frame)?),
+            "GEODIST" => Command::Geodist(Geodist::parse_from_frame(frame)?),
+            "GEOHASH" => Command::Geohash(Geohash::parse_from_frame(frame)?),
+            "GEORADIUS" => Command::Georadius(Georadius::parse_from_frame(frame)?),
+            "GEORADIUSBYMEMBER" => Command::Georadiusbymember(Georadiusbymember::parse_from_frame(frame)?),
             "BLPOP" => Command::Blpop(Blpop::parse_from_frame(frame)?),
             "BRPOP" => Command::Brpop(Brpop::parse_from_frame(frame)?),
             _ => Command::Unknown(Unknown::parse_from_frame(frame)?),
@@ -311,10 +438,19 @@ impl Command {
             Command::Sunionstore(_) |
             Command::Zadd(_) |
             Command::Zincrby(_) |
-            Command::Zrem(_) |
+            Command::Zrem(_) |  // 命令兼容：ZREM 可删除 Geo 成员
+            Command::Zremrangebyrank(_) |
+            Command::Zremrangebyscore(_) |
+            Command::Zremrangebylex(_) |
+            Command::Zpopmin(_) |
+            Command::Zpopmax(_) |
+            Command::Zunionstore(_) |
+            Command::Zinterstore(_) |
             Command::Move(_) |
             Command::Pfadd(_) |
             Command::Pfmerge(_) |
+            Command::Geoadd(_) |
+            Command::GeoaddJson(_) => true,
             _ => false,
         }
     }

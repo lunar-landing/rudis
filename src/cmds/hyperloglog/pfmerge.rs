@@ -61,8 +61,8 @@ impl Pfmerge {
                     source_hlls.push(source_hll.clone());
                 },
                 Some(_) => {
-                    // 如果源 key 不是 HyperLogLog 类型，返回错误
-                    let f = format!("ERR Operation against a key holding the wrong kind of value: {}", key);
+                    // 如果源 key 不是 HyperLogLog 类型，返回错误（对齐 Redis：WRONGTYPE 类别）
+                    let f = "WRONGTYPE Operation against a key holding the wrong kind of value".to_string();
                     return Ok(Frame::Error(f));
                 },
                 None => {
@@ -75,7 +75,7 @@ impl Pfmerge {
         let dest_hll = match db.records.get_mut(&self.destination) {
             Some(Structure::HyperLogLog(hll)) => hll,
             Some(_) => {
-                let f = "ERR Operation against a key holding the wrong kind of value";
+                let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                 return Ok(Frame::Error(f.to_string()));
             },
             None => {

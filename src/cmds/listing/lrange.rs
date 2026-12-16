@@ -62,7 +62,7 @@ impl Lrange {
                         Ok(Frame::Array(result))
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         Ok(Frame::Error(f.to_string()))
                     }
                 }

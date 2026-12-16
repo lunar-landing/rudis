@@ -28,7 +28,8 @@ impl Mset {
 
     pub fn apply(self, db: &mut Db) -> Result<Frame, Error> {
         for (key, val) in self.key_vals {
-            db.insert(key, Structure::String(val));
+            db.insert(key.clone(), Structure::String(val));
+            db.clear_expire(&key); // MSET 整体覆盖清除旧 TTL（对齐 Redis）
         }
         Ok(Frame::Ok)
     }

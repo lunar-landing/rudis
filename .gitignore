@@ -13,3 +13,9 @@ target/
 
 # IDE effect configuration
 .idea
+# 运行期本地数据目录（本地实例写入的 dump 文件等）
+data/
+
+# 文档站构建缓存与本地 dev 日志（tracked 噪音源头）
+docs/src/.vitepress/cache/
+docs/vitepress-dev.log

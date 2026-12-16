@@ -44,7 +44,7 @@ impl Move {
         let (exists_tx, exists_rx) = tokio::sync::oneshot::channel();
         let exists_message = crate::store::db::DatabaseMessage::Command { 
             sender: exists_tx, 
-            command: crate::command::Command::Exists(crate::cmds::key::exists::Exists { key: key.clone() })
+            command: crate::command::Command::Exists(crate::cmds::key::exists::Exists { keys: vec![key.clone()] })
         };
         
         if current_db_sender.send(exists_message).await.is_err() {
@@ -79,7 +79,7 @@ impl Move {
         let (target_exists_tx, target_exists_rx) = tokio::sync::oneshot::channel();
         let target_exists_message = crate::store::db::DatabaseMessage::Command { 
             sender: target_exists_tx, 
-            command: crate::command::Command::Exists(crate::cmds::key::exists::Exists { key: key.clone() })
+            command: crate::command::Command::Exists(crate::cmds::key::exists::Exists { keys: vec![key.clone()] })
         };
         
         if target_db_sender.send(target_exists_message).await.is_err() {
@@ -157,13 +157,15 @@ impl Move {
         let (set_tx, set_rx) = tokio::sync::oneshot::channel();
         let set_message = crate::store::db::DatabaseMessage::Command { 
             sender: set_tx, 
-            command: crate::command::Command::Set(crate::cmds::string::set::Set { 
-                key: key.clone(), 
+            command: crate::command::Command::Set(crate::cmds::string::set::Set {
+                key: key.clone(),
                 val: match &structure {
                     crate::store::db::Structure::String(s) => s.clone(),
                     _ => return Ok(Frame::Error("Unsupported value type for MOVE command".to_string())),
                 },
                 ttl: None,
+                nx: false,
+                xx: false,
             })
         };
         

@@ -38,6 +38,15 @@ impl SetRange {
             ));
         }
 
+        // B16: 对齐 redis proto-max-bulk-len——投影长度(offset+value)超 512MB 直接拒绝，
+        // 修前 offset=2^32-1 会按 offset+len 直接 resize，一次分配 4GB 成内存炸弹
+        const SETRANGE_MAX_BYTES: i64 = 512 * 1024 * 1024;
+        if offset_int.saturating_add(final_value.len() as i64) > SETRANGE_MAX_BYTES {
+            return Err(Error::msg(
+                "ERR string exceeds maximum allowed size (512MB)",
+            ));
+        }
+
         Ok(SetRange {
             key: final_key,
             offset: offset_int,

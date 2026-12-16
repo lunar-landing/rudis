@@ -35,12 +35,13 @@ impl Hgetall {
                         Ok(Frame::Array(result))
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         Ok(Frame::Error(f.to_string()))
                     }
                 }
             },
-            None => Ok(Frame::Null),
+            // 对齐 Redis：缺键回空数组 *0，而非 nil $-1
+            None => Ok(Frame::Array(vec![])),
         }
     }
 }

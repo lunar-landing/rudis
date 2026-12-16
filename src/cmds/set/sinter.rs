@@ -35,7 +35,7 @@ impl Sinter {
                                             intersection = intersection.intersection(set).cloned().collect();
                                         },
                                         _ => {
-                                            let f = "ERR Operation against a key holding the wrong kind of value";
+                                            let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                                             return Ok(Frame::Error(f.to_string()));
                                         }
                                     }
@@ -53,7 +53,7 @@ impl Sinter {
                         Ok(Frame::Array(result))
                     },
                     _ => {
-                        let f = "ERR Operation against a key holding the wrong kind of value";
+                        let f = "WRONGTYPE Operation against a key holding the wrong kind of value";
                         Ok(Frame::Error(f.to_string()))
                     }
                 }

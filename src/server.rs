@@ -5,7 +5,9 @@ use tokio::net::TcpStream;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot;
@@ -20,9 +22,11 @@ use crate::store::db_manager::DatabaseManager;
 use crate::network::connection::Connection;
 use crate::replication::ReplicationManager;
 use crate::command::Command;
+use crate::cmds::server::flushdb::Flushdb;
 use crate::frame::Frame;
 
 mod async_dispatch;
+pub mod blocking;
 mod state;
 use async_dispatch::dispatch;
 use state::ServerState;
@@ -93,11 +97,7 @@ impl Server {
                             
                             // 检查 maxclients 限制
                             if self.session_manager.is_over_max_clients(self.args.maxclients) {
-                                let connection = crate::network::connection::Connection::new(stream);
-                                let error_frame = crate::frame::Frame::Error("ERR max number of clients reached".to_string());
-                                tokio::spawn(async move {
-                                    connection.write_bytes(error_frame.as_bytes()).await;
-                                });
+                                tokio::spawn(reject_connection(stream));
                                 continue;
                             }
                             
@@ -146,6 +146,20 @@ impl Server {
                 Command::Select(select) => {
                     current_db_index = select.get_db_index();
                 },
+                Command::Flushall(_) => {
+                    // FLUSHALL 是广播语义：replay 时必须清空所有库，
+                    // 否则 FLUSHALL 之前写入各库的数据会在重启后复活
+                    for sender in db_manager.get_senders() {
+                        let (tx, rx) = oneshot::channel();
+                        let message = DatabaseMessage::Command {
+                            sender: tx,
+                            command: Command::Flushdb(Flushdb::new()),
+                        };
+                        if sender.send(message).await.is_ok() {
+                            let _ = rx.await;
+                        }
+                    }
+                },
                 _ => {
                     let db_sender = db_manager.get_sender(current_db_index);
                     let (sender, receiver) = oneshot::channel();
@@ -166,6 +180,29 @@ impl Server {
     }
 }
 
+/// 拒绝超限连接:排干输入 → 回错误帧 → 优雅关闭
+///
+/// 不能"写完帧直接 drop":关闭时若接收队列还压着客户端未读的命令字节,
+/// 内核会发 RST 强制重置,把刚写入的错误帧连同双向缓冲一起作废,
+/// 客户端只会看到"连接被重置"。必须:
+///   1) 先排干客户端已发出的字节;
+///   2) 写错误帧;
+///   3) shutdown() 发 FIN 优雅关闭——客户端先读到帧,再见到 EOF。
+async fn reject_connection(mut stream: TcpStream) {
+    let mut drain = [0u8; 512];
+
+    // 1) 排干客户端已发出的首条命令(最多等 200ms,没发就算了)
+    let _ = tokio::time::timeout(Duration::from_millis(200), stream.read(&mut drain)).await;
+
+    // 2) 回错误帧
+    let error_frame = crate::frame::Frame::Error("ERR max number of clients reached".to_string());
+    let _ = stream.write_all(&error_frame.as_bytes()).await;
+
+    // 3) 优雅关闭:发 FIN 后再短暂排干尾部数据,防止任何残余字节触发 RST
+    let _ = stream.shutdown().await;
+    let _ = tokio::time::timeout(Duration::from_millis(200), stream.read(&mut drain)).await;
+}
+
 pub struct Handler {
     session: Session,
     aof_sender: Option<Sender<(usize, Frame)>>,
@@ -180,6 +217,10 @@ impl Handler {
     pub fn get_session(&self) -> &Session {
         &self.session
     }
+
+    pub fn get_session_mut(&mut self) -> &mut Session {
+        &mut self.session
+    }
     
     pub fn get_db_manager(&self) -> &Arc<DatabaseManager> {
         &self.db_manager
@@ -189,16 +230,16 @@ impl Handler {
         &self.args
     }
 
-    /// 获取服务器状态容器
-    pub fn get_state(&self) -> &Arc<ServerState> {
-        &self.state
-    }
-
     /// 获取会话管理器
     /// 
     /// 提供对会话管理器的访问，用于管理客户端会话
     pub fn get_session_manager(&self) -> &Arc<SessionManager> {
         &self.session_manager
+    }
+
+    /// 获取服务器状态容器
+    pub fn get_state(&self) -> &Arc<ServerState> {
+        &self.state
     }
 }
 
@@ -269,6 +310,9 @@ impl Handler {
 
     /// Handling client connections
     pub async fn handle(&mut self) {
+        // 为每个连接维护一个读缓冲区，用于处理半包/粘包场景
+        let mut read_buffer: Vec<u8> = Vec::new();
+
         loop {
 
             log::debug!("Waiting for bytes");
@@ -281,26 +325,70 @@ impl Handler {
                     return;
                 }
             };
-            
-            // 解析可能的多个粘连命令帧
-            let frames = match Frame::parse_multiple_frames(bytes.as_slice()) {
-                Ok(frames) => frames,
-                Err(e) => {
-                    log::error!("Failed to parse multiple frames: {:?}", e);
-                    let frame = Frame::Error(format!("Failed to parse frames: {:?}", e));
-                    self.session.connection.write_bytes(frame.as_bytes()).await;
-                    continue;
-                }
-            };
-            
-            log::debug!("Received bytes: {:?}", String::from_utf8_lossy(bytes.as_slice()));
-            
-            for frame in frames {
+
+            // 将本次读取的数据追加到连接缓冲区中
+            read_buffer.extend_from_slice(bytes.as_slice());
+
+            log::debug!(
+                "Received bytes (buffer size {}): {:?}",
+                read_buffer.len(),
+                String::from_utf8_lossy(read_buffer.as_slice())
+            );
+
+            // 尝试从缓冲区中解析尽可能多的完整命令帧
+            loop {
+                let parse_result = Frame::parse_next_frame(read_buffer.as_slice());
+
+                let (frame, used_len) = match parse_result {
+                    Ok(Some((frame, used_len))) => (frame, used_len),
+                    Ok(None) => {
+                        // 当前缓冲区中的数据不足以构成一个完整的帧，等待下一次读取
+                        break;
+                    }
+                    Err(e) => {
+                        // 解析失败，记录错误并向客户端返回错误信息
+                        log::error!("Failed to parse frame from buffer: {:?}", e);
+                        let frame = Frame::Error(format!("Failed to parse frames: {:?}", e));
+                        self.session.connection.write_bytes(frame.as_bytes()).await;
+
+                        // 为避免死循环，丢弃当前缓冲区数据
+                        read_buffer.clear();
+                        break;
+                    }
+                };
+
+                // 从缓冲区移除已经被成功解析的那部分数据
+                read_buffer.drain(0..used_len);
+
                 log::debug!("Received frame: {}", frame.to_string());
+                let frame = crate::command::absolutize_relative_expiry(frame);   // 相对 TTL → 绝对(修复重启复活/TTL 顺延)
                 let frame_copy = frame.clone();
                 if self.session.is_in_transaction() {
                     let command_name = frame.get_arg(0).unwrap_or_default().to_uppercase();
                     if command_name != "EXEC" && command_name != "DISCARD" {
+                        // 嵌套 MULTI：仅拒绝不入队、不置脏（对齐 redis：事务继续，EXEC 照常执行）
+                        if command_name == "MULTI" {
+                            self.session.connection.write_bytes(Frame::Error("ERR MULTI calls can not be nested".to_string()).as_bytes()).await;
+                            continue;
+                        }
+                        // 入队期校验（redis 第一道闸）：解析失败或未知命令 → 立即报错 + 置脏，不入队
+                        match Command::parse_from_frame(frame_copy.clone()) {
+                            Ok(Command::Unknown(unknown)) => {
+                                self.session.mark_transaction_dirty();
+                                let err_frame = match unknown.apply() {
+                                    Ok(f) => f,
+                                    Err(e) => Frame::Error(e.to_string()),
+                                };
+                                self.session.connection.write_bytes(err_frame.as_bytes()).await;
+                                continue;
+                            }
+                            Err(e) => {
+                                self.session.mark_transaction_dirty();
+                                self.session.connection.write_bytes(Frame::Error(e.to_string()).as_bytes()).await;
+                                continue;
+                            }
+                            Ok(_) => {} // 合法命令，落到正常入队
+                        }
                         self.session.add_transaction_frame(frame_copy);
                         self.session.connection.write_bytes(Frame::SimpleString("QUEUED".to_string()).as_bytes()).await;
                         continue;
@@ -347,16 +435,16 @@ impl Handler {
                         }
                     }
                     Err(e) => {
-                        println!("Failed to receive; err = {:?}", e);
+                        log::error!("Failed to execute command; err = {:?}", e);
+                        self.session.connection.write_bytes(Frame::Error("ERR internal error".to_string()).as_bytes()).await;
                     }
                 }
             }
         }
     }
     
-    /// 执行服务器命令
     async fn apply_command(&mut self, command: Command) -> Result<Frame, Error> {
-        // 尝试使用统一的命令处理入口（处理需要 Handler 上下文的命令）
+
         if let Some(result) = dispatch(self, &command).await {
             return result;
         }
@@ -381,16 +469,23 @@ impl Handler {
         }
     }
 
-    /// 执行事务中的所有命令
     async fn execute_transaction(&mut self) -> Result<Frame, Error> {
 
         if !self.session.is_in_transaction() {
             return Ok(Frame::Error("ERR EXEC without MULTI".to_string()));
         }
 
+        // 对齐 redis 第二道闸：入队期收过坏命令 → EXECABORT 整体丢弃，一条不执行。
+        // redis 此路径调 discardTransaction（事务态清除），复用 clear_transaction() 保持一致
+        if self.session.is_transaction_dirty() {
+            self.session.clear_transaction();
+            return Ok(Frame::Error("EXECABORT Transaction discarded because of previous errors.".to_string()));
+        }
+
         let transaction_frames = self.session.get_transaction_frames().clone();
         let mut results = Vec::new();
         for frame in transaction_frames {
+            let frame_copy = frame.clone();
             let command = match Command::parse_from_frame(frame) {
                 Ok(cmd) => cmd,
                 Err(e) => {
@@ -398,43 +493,44 @@ impl Handler {
                     continue;
                 }
             };
-            
-            // 应用命令并收集结果
-            // 注意：这里我们不处理EXEC、MULTI、DISCARD命令，避免递归
+
+            let should_propagate = command.propagate_aof_if_needed();
+
             match command {
                 Command::Exec(_) | Command::Multi(_) | Command::Discard(_) => {
                     results.push(Frame::Error("ERR nested transaction commands not allowed".to_string()));
                 },
                 _ => {
-                    // 优先尝试通过 dispatch 执行命令
-                    // 这对于 LPUSH/RPUSH 等命令至关重要，因为它们需要检查并唤醒阻塞的客户端（BLPOP/BRPOP）
-                    // 如果在这里绕过 dispatch，事务中的 LPUSH 将直接写入数据库，而不会唤醒等待者
-                    if let Some(res) = dispatch(self, &command).await {
-                        match res {
-                            Ok(frame) => results.push(frame),
-                            Err(e) => results.push(Frame::Error(e.to_string())),
+                    let exec_result = if let Some(res) = dispatch(self, &command).await {
+                        res
+                    } else {
+                        // 为了避免递归（实际不会有, 解决 Rust 编译问题）
+                        match command {
+                            Command::Auth(auth) => auth.apply(self),
+                            Command::Client(client) => client.apply(),
+                            Command::Replconf(replconf) => replconf.apply(self),
+                            Command::Save(save) => save.apply(self.db_manager.clone(), self.args.clone()).await,
+                            Command::Bgsave(bgsave) => bgsave.apply(self.db_manager.clone(), self.args.clone()).await,
+                            Command::Psync(psync) => psync.apply(self.db_manager.clone(), self.args.clone()).await,
+                            Command::Flushall(flushall) => flushall.apply(self.db_manager.clone()).await,
+                            Command::Move(r#move) => r#move.apply(self).await,
+                            Command::Select(select) => select.apply(self),
+                            Command::Unknown(unknown) => unknown.apply(),
+                            Command::Ping(ping) => ping.apply(),
+                            Command::Echo(echo) => echo.apply(),
+                            _ => self.apply_db_command(command).await,
                         }
-                        continue;
-                    }
-
-                    // 为了避免递归（实际不会有, 解决 Rust 编译问题）
-                    let result = match command {
-                        Command::Auth(auth) => auth.apply(self),
-                        Command::Client(client) => client.apply(),
-                        Command::Replconf(replconf) => replconf.apply(self),
-                        Command::Save(save) => save.apply(self.db_manager.clone(), self.args.clone()).await,
-                        Command::Bgsave(bgsave) => bgsave.apply(self.db_manager.clone(), self.args.clone()).await,
-                        Command::Psync(psync) => psync.apply(self.db_manager.clone(), self.args.clone()).await,
-                        Command::Flushall(flushall) => flushall.apply(self.db_manager.clone()).await,
-                        Command::Move(r#move) => r#move.apply(self).await,
-                        Command::Select(select) => select.apply(self),
-                        Command::Unknown(unknown) => unknown.apply(),
-                        Command::Ping(ping) => ping.apply(),
-                        Command::Echo(echo) => echo.apply(),
-                        _ => self.apply_db_command(command).await,
                     };
-                    match result {
-                        Ok(frame) => results.push(frame),
+                    match exec_result {
+                        Ok(frame) => {
+                            results.push(frame);
+                            if should_propagate {
+                                if let Some(ref aof_sender) = self.aof_sender {
+                                    let _ = aof_sender.send((self.session.get_current_db(), frame_copy.clone())).await;
+                                }
+                                self.propagate_to_slaves(frame_copy.clone()).await;
+                            }
+                        },
                         Err(e) => results.push(Frame::Error(e.to_string())),
                     }
                 }
@@ -471,27 +567,6 @@ impl Handler {
             slave_session.connection.write_bytes(Frame::Array(vec![Frame::BulkString("SELECT".to_string()),Frame::BulkString(db.to_string())]).as_bytes()).await;
             slave_session.connection.write_bytes(frame_clone.as_bytes()).await;
         }
-    }
-
-    // 事务相关方法
-    pub fn start_transaction(&mut self) {
-        self.session.start_transaction();
-    }
-
-    pub fn is_in_transaction(&self) -> bool {
-        self.session.is_in_transaction()
-    }
-
-    pub fn add_transaction_frame(&mut self, frame: Frame) {
-        self.session.add_transaction_frame(frame);
-    }
-
-    pub fn get_transaction_frames(&self) -> Vec<Frame> {
-        self.session.get_transaction_frames().clone()
-    }
-
-    pub fn clear_transaction(&mut self) {
-        self.session.clear_transaction();
     }
 
 
