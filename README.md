@@ -41,7 +41,7 @@ Rudis 是一个采用 Rust 语言编写得高性能键值存储系统，旨在�
 ```
 
          /\_____/\
-        /  o   o  \          Rudis 0.4.0
+        /  o   o  \          Rudis 0.5.0
        ( ==  ^  == )
         )         (          Bind: 6379 PID: 40252
        (           )
@@ -86,6 +86,12 @@ docker run --rm -p 6379:6379 -p 7379:7379 ghcr.io/lunar-landing/rudis:latest
 // docker 指定参数启动
 docker run --rm -p 6379:8848 ghcr.io/lunar-landing/rudis:latest --port 8848
 ```
+
+> **安全提示**：镜像默认无密码启动（与 redis 官方镜像口径一致）。若端口需要暴露到公网或不可信网络，务必通过 `--requirepass` 设置访问密码：
+>
+> ```sh
+> docker run --rm -p 6379:6379 ghcr.io/lunar-landing/rudis:latest --requirepass YourStrongPassword
+> ```
 
 ## 配置说明
 

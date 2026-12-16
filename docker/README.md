@@ -28,6 +28,14 @@ You can add all supported args at the end, like
 docker run --rm -p 6379:8848 -p 7379:7379 ghcr.io/lunar-landing/rudis:latest --port 8848
 ```
 
+### Security
+
+The image starts **without a password** by default (same as the official redis image). If you expose the port beyond localhost, set an access password:
+
+```sh
+docker run --rm -p 6379:6379 ghcr.io/lunar-landing/rudis:latest --requirepass YourStrongPassword
+```
+
 ### Handle Data
 
 Rudis Docker image's default `WORKDIR` is /rudis, but you can change it with arg `--dir /some/other/path`

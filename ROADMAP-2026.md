@@ -10,6 +10,8 @@
 
 **版本：v0.5.0**
 
+> **0.5.0 交付状态（2026-12-16 回填）**：GEO 七命令（GEOADD / GEOPOS / GEODIST / GEOHASH / GEORADIUS / GEORADIUSBYMEMBER / GEOADDJSON）、双实例差分兼容矩阵与性能基准（见文档站 benchmark）已随 0.5.0 交付；**GETEX / GETDEL / COPY 顺延至 0.5.x**，WATCH/发布订阅与 EVAL(Lua) 本版明示不支持（见 0.5.0 Release notes「已知限制」节）。下文勾选框为立项时的原始规划清单，不再逐项回勾，以本状态块与 Release notes 为准。
+
 ### 核心特性
 
 #### 1. 地理信息（GEO）数据结构
