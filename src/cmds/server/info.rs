@@ -1,5 +1,4 @@
 use anyhow::Error;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     frame::Frame,
@@ -58,18 +57,25 @@ impl Info {
             info.push_str("gcc_version:0.0.0\r\n");
             info.push_str(&format!("process_id:{}\r\n", std::process::id()));
             
-            // Calculate uptime
-            if let Ok(startup_time) = SystemTime::now().duration_since(UNIX_EPOCH) {
-                let uptime = startup_time.as_secs();
-                info.push_str(&format!("uptime_in_seconds:{}\r\n", uptime));
-                info.push_str(&format!("uptime_in_days:{}\r\n", uptime / 86400));
-            }
-            
-            info.push_str("hz:10\r\n");
-            info.push_str("configured_hz:10\r\n");
+            // #3b: uptime 回真实运行时长——修前误用 duration_since(UNIX_EPOCH)，
+            // 报的是自 1970 的秒数（≈1.79e9 秒 / 20775 天）
+            let uptime_secs = crate::args::Args::uptime_ms() / 1000;
+            info.push_str(&format!("uptime_in_seconds:{}\r\n", uptime_secs));
+            info.push_str(&format!("uptime_in_days:{}\r\n", uptime_secs / 86400));
+
+            // #3b: hz/config_file 读启动配置快照真值——修前双双硬编码（hz:10 / rudis.conf）
+            let (hz, config_file) = crate::args::Args::snapshot()
+                .map(|a| (a.hz, a.config.clone()))
+                .unwrap_or((10.0, "rudis.conf".to_string()));
+            info.push_str(&format!("hz:{}\r\n", hz));
+            info.push_str(&format!("configured_hz:{}\r\n", hz));
             info.push_str("lru_clock:0\r\n");
-            info.push_str("executable:/rudis-server\r\n");
-            info.push_str("config_file:rudis.conf\r\n\r\n");
+            // #3b: executable 回真实可执行文件路径——修前硬编码假 Linux 路径 /rudis-server
+            let executable = std::env::current_exe()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "rudis-server".to_string());
+            info.push_str(&format!("executable:{}\r\n", executable));
+            info.push_str(&format!("config_file:{}\r\n\r\n", config_file));
         }
 
         // Clients section

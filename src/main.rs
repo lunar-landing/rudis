@@ -9,6 +9,8 @@ use std::sync::Arc;
 async fn main() {
 
     let args = Arc::new(Args::load());
+    // #3b: 第一时间发布配置快照与启动锚点，INFO 等命令从这里读真实运行配置/运行时长
+    args.publish_snapshot();
     unsafe { std::env::set_var("RUST_LOG", &args.loglevel); };
     env_logger::init();
 

@@ -2,9 +2,11 @@ use std::str::FromStr;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Parser;
 
-#[derive(Parser)]
+#[derive(Parser, Clone)]
 #[command(version, author, about, long_about = None)]
 pub struct Args {
 
@@ -83,7 +85,33 @@ pub struct Args {
     pub webpass: String,
 }
 
+// ── 进程级快照与启动锚点（#3b INFO 真实化）──
+// INFO 经 DB actor 分发（db.rs apply）没有 args 上下文，改 apply 签名波及面大；
+// 以 OnceLock 快照做最小侵入：main 解析完配置即发布，INFO 读真实运行配置。
+static ARGS_SNAPSHOT: OnceLock<Args> = OnceLock::new();
+static BOOT_EPOCH_MS: OnceLock<u64> = OnceLock::new();
+
 impl Args {
+    /// main() 解析完配置后第一时间调用：发布配置快照 + 记录启动时刻锚点
+    pub fn publish_snapshot(&self) {
+        let _ = ARGS_SNAPSHOT.set(self.clone());
+        let ms = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0);
+        let _ = BOOT_EPOCH_MS.set(ms);
+    }
+
+    /// 进程启动时发布的配置快照（未发布时 None，如单元测试直调）
+    pub fn snapshot() -> Option<&'static Args> {
+        ARGS_SNAPSHOT.get()
+    }
+
+    /// 进程启动至今的毫秒数
+    pub fn uptime_ms() -> u64 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64).unwrap_or(0);
+        now.saturating_sub(BOOT_EPOCH_MS.get().copied().unwrap_or(now))
+    }
+
 
     pub fn is_master(&self) -> bool {
         self.replicaof.is_none()
