@@ -1,10 +1,10 @@
 ---
-title: 备份与恢复
+title: 持久化
 titleTemplate: 高级
 description: Rudis 数据持久化机制详解
 ---
 
-# 备份与恢复
+# 持久化
 
 Rudis 如何将数据写入磁盘。
 
@@ -32,7 +32,7 @@ RDB 文件采用二进制格式存储，具有文件体积小、恢复速度快�
 
 ## AOF 日志
 
-AOF（Append Only File）是一种替代的、完全持久化的策略。从 Rudis 1.0.0 版本开始提供。
+AOF（Append Only File）是一种替代的、完全持久化的策略。
 
 您可以在配置文件中启用 AOF：
 

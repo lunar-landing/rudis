@@ -5,6 +5,7 @@ Rudis supports geospatial indexing based on a multi-index system (BTreeMap spati
 ## Commands
 
 - [GEOADD](/docs/commands/geo/geoadd) - Add geographic points
+- [GEOADDJSON](/docs/commands/geo/geoaddjson) - Add a point from a GeoJSON Feature string
 - [GEOPOS](/docs/commands/geo/geopos) - Get member coordinates
 - [GEODIST](/docs/commands/geo/geodist) - Calculate distance between two points
 - [GEORADIUS](/docs/commands/geo/georadius) - Range query

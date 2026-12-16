@@ -5,6 +5,7 @@ Rudis 支持地理空间索引，基于多路索引系统（BTreeMap 空间索�
 ## 支持的命令
 
 - [GEOADD](/zh/docs/commands/geo/geoadd) - 添加地理点
+- [GEOADDJSON](/zh/docs/commands/geo/geoaddjson) - 从 GeoJSON Feature 字符串添加地理点
 - [GEOPOS](/zh/docs/commands/geo/geopos) - 获取成员坐标
 - [GEODIST](/zh/docs/commands/geo/geodist) - 计算两点距离
 - [GEORADIUS](/zh/docs/commands/geo/georadius) - 范围查询

@@ -79,6 +79,452 @@ html:not(.dark) {
   }
 }
 
+// Markdown content below the features grid on the home layout.
+// VitePress 1.0.0-rc.35 renders home <Content /> without a .vp-doc wrapper,
+// so the pages wrap their sections in <div class="vp-doc home-doc">.
+.VPHome .home-doc {
+  width: 100%
+  max-width: 1152px
+  margin: 0 auto
+  padding: 0 24px 104px
+
+  .hs {
+    margin-top: 96px
+
+    &:first-of-type {
+      margin-top: 64px
+
+      @media (max-width 640px) {
+        margin-top: 40px
+      }
+    }
+  }
+
+  .eyebrow {
+    margin: 0 0 12px
+    text-align: center
+    font-size: 12px
+    font-weight: 600
+    letter-spacing: 0.18em
+    text-transform: uppercase
+    color: var(--vp-c-brand-1)
+  }
+
+  h2 {
+    margin: 0 0 12px
+    border-top: none
+    padding-top: 0
+    text-align: center
+    font-size: 30px
+    line-height: 1.3
+  }
+
+  .hs-lead {
+    max-width: 660px
+    margin: 0 auto
+    text-align: center
+    color: var(--vp-c-text-2)
+    font-size: 16px
+    line-height: 1.65
+  }
+
+  // Keep every block aligned to the same content column
+  .plugin-tabs {
+    margin: 16px 0
+  }
+
+  .plugin-tabs + .plugin-tabs {
+    margin-top: 16px
+  }
+
+  // macOS-style terminal window
+  .home-term {
+    margin: 28px 0 0
+    border-radius: 12px
+    overflow: hidden
+    border: 1px solid rgba(128, 128, 128, 0.25)
+    background: #0d1117
+    box-shadow: 0 16px 44px -16px rgba(0, 0, 0, 0.45)
+  }
+
+  .home-term-bar {
+    display: flex
+    align-items: center
+    gap: 8px
+    padding: 12px 16px
+    background: rgba(255, 255, 255, 0.04)
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06)
+  }
+
+  .term-dot {
+    width: 12px
+    height: 12px
+    border-radius: 50%
+    flex: none
+
+    &--r {
+      background: #ff5f57
+    }
+
+    &--y {
+      background: #febc2e
+    }
+
+    &--g {
+      background: #28c840
+    }
+  }
+
+  .home-term-title {
+    flex: 1
+    text-align: center
+    margin-right: 44px
+    font-family: var(--vp-font-family-mono)
+    font-size: 12px
+    color: rgba(255, 255, 255, 0.45)
+  }
+
+  .home-term pre {
+    margin: 0
+    padding: 18px 20px
+    overflow-x: auto
+    background: transparent
+    font-family: var(--vp-font-family-mono)
+    font-size: 13.5px
+    line-height: 1.75
+    color: #c9d1d9
+
+    code {
+      font-family: inherit
+      color: inherit
+    }
+  }
+
+  .t-p {
+    color: #7ee787
+    user-select: none
+  }
+
+  .t-c {
+    color: #e6edf3
+    font-weight: 600
+  }
+
+  .t-r {
+    color: #8b949e
+  }
+
+  .t-ok {
+    color: #7ee787
+  }
+
+  .t-num {
+    color: #f0883e
+  }
+
+  .t-str {
+    color: #a5d6ff
+  }
+
+  .t-cursor {
+    display: inline-block
+    width: 9px
+    height: 16px
+    margin-left: 2px
+    vertical-align: -3px
+    background: #7ee787
+    animation: homeTermBlink 1.1s steps(1) infinite
+  }
+
+  // Alternative install paths under the terminal
+  .path-row {
+    display: grid
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr))
+    gap: 14px
+    margin-top: 14px
+  }
+
+  .path-card {
+    padding: 14px 18px
+    border: 1px solid var(--vp-c-divider)
+    border-radius: 12px
+    background: var(--vp-c-bg)
+    transition: border-color 0.25s
+
+    &:hover {
+      border-color: var(--vp-c-brand-1)
+    }
+
+    .path-title {
+      margin-bottom: 8px
+      font-size: 13px
+      font-weight: 600
+      color: var(--vp-c-text-1)
+    }
+
+    code {
+      display: block
+      font-family: var(--vp-font-family-mono)
+      font-size: 12.5px
+      line-height: 1.6
+      color: var(--vp-c-text-2)
+      white-space: pre-wrap
+      word-break: break-word
+    }
+  }
+
+  // Data-structure cards
+  .ds-grid {
+    display: grid
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr))
+    gap: 14px
+    margin-top: 32px
+  }
+
+  a.ds-card {
+    display: flex
+    align-items: flex-start
+    gap: 14px
+    padding: 18px 16px
+    border: 1px solid var(--vp-c-divider)
+    border-radius: 12px
+    background: var(--vp-c-bg)
+    transition: border-color 0.25s, transform 0.25s, box-shadow 0.25s
+
+    &:hover {
+      border-color: var(--ds-c, var(--vp-c-brand-1))
+      transform: translateY(-3px)
+      box-shadow: 0 12px 28px -14px rgba(0, 0, 0, 0.28)
+      text-decoration: none
+    }
+
+    .ds-badge {
+      flex: none
+      display: flex
+      align-items: center
+      justify-content: center
+      width: 42px
+      height: 42px
+      border-radius: 11px
+      font-weight: 700
+      font-size: 15px
+      color: var(--ds-c)
+      background: var(--vp-c-bg-soft)
+      border: 1px solid var(--vp-c-divider)
+    }
+
+    .ds-name {
+      display: block
+      font-size: 15px
+      font-weight: 600
+      color: var(--vp-c-text-1)
+      line-height: 1.4
+    }
+
+    .ds-desc {
+      display: block
+      margin-top: 2px
+      font-size: 13px
+      line-height: 1.55
+      color: var(--vp-c-text-2)
+    }
+  }
+
+  // Benchmark card: headline stats on top, detail bars below
+  .bench-card {
+    margin-top: 32px
+    padding: 24px 26px 18px
+    border: 1px solid var(--vp-c-divider)
+    border-radius: 14px
+    background: var(--vp-c-bg)
+  }
+
+  .bench-head {
+    display: grid
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr))
+    gap: 18px
+    padding-bottom: 22px
+    margin-bottom: 14px
+    border-bottom: 1px dashed var(--vp-c-divider)
+  }
+
+  .bench-stat {
+    display: flex
+    align-items: center
+    justify-content: center
+    gap: 13px
+  }
+
+  .bench-ico {
+    flex: none
+    display: flex
+    align-items: center
+    justify-content: center
+    width: 42px
+    height: 42px
+    border-radius: 11px
+    border: 1px solid var(--vp-c-divider)
+    background: var(--vp-c-bg-soft)
+
+    svg {
+      width: 20px
+      height: 20px
+    }
+
+    &--speed {
+      color: #f59e0b
+    }
+
+    &--scale {
+      color: #3b82f6
+    }
+
+    &--time {
+      color: #10b981
+    }
+  }
+
+  .bench-stat-text {
+    b {
+      display: block
+      font-size: 24px
+      font-weight: 700
+      letter-spacing: -0.02em
+      line-height: 1.15
+      color: var(--vp-c-text-1)
+      font-variant-numeric: tabular-nums
+    }
+
+    small {
+      display: block
+      margin-top: 3px
+      font-size: 12.5px
+      line-height: 1.45
+      color: var(--vp-c-text-2)
+    }
+  }
+
+  .stat-note {
+    margin: 20px auto 0
+    text-align: center
+    font-size: 13px
+    color: var(--vp-c-text-3)
+
+    a {
+      color: var(--vp-c-brand-1)
+      font-weight: 500
+    }
+  }
+
+  // Throughput bar chart inside the benchmark card
+  .bench-bars {
+    padding: 2px 0 4px
+  }
+
+  .chart-row {
+    display: grid
+    grid-template-columns: 120px 1fr 96px
+    align-items: center
+    gap: 14px
+    padding: 8px 0
+    font-size: 13px
+
+    @media (max-width 640px) {
+      grid-template-columns: 90px 1fr 80px
+      gap: 10px
+    }
+  }
+
+  .chart-label {
+    color: var(--vp-c-text-2)
+    font-family: var(--vp-font-family-mono)
+    font-size: 12.5px
+    white-space: nowrap
+    overflow: hidden
+    text-overflow: ellipsis
+  }
+
+  .chart-track {
+    height: 10px
+    border-radius: 999px
+    background: var(--vp-c-bg-soft)
+    overflow: hidden
+  }
+
+  .chart-bar {
+    height: 100%
+    border-radius: 999px
+    background: linear-gradient(90deg, var(--vp-c-brand), var(--vp-c-brand-dark))
+  }
+
+  .chart-val {
+    text-align: right
+    font-variant-numeric: tabular-nums
+    font-weight: 600
+    color: var(--vp-c-text-1)
+  }
+
+  .chart-caption {
+    margin-top: 14px
+    font-size: 12px
+    color: var(--vp-c-text-3)
+    text-align: center
+  }
+
+  // Contributor avatars
+  .contrib {
+    margin: 26px auto 0
+    text-align: center
+
+    img {
+      display: inline-block
+      max-width: 100%
+      height: auto
+      border-radius: 8px
+    }
+  }
+
+  // Community pills
+  .pill-row {
+    display: flex
+    justify-content: center
+    flex-wrap: wrap
+    gap: 12px
+    margin-top: 28px
+  }
+
+  a.pill {
+    padding: 9px 22px
+    border-radius: 999px
+    border: 1px solid var(--vp-c-divider)
+    font-size: 14px
+    font-weight: 500
+    color: var(--vp-c-text-1)
+    transition: border-color 0.25s, color 0.25s, transform 0.25s
+
+    &:hover {
+      border-color: var(--vp-c-brand-1)
+      color: var(--vp-c-brand-1)
+      transform: translateY(-2px)
+      text-decoration: none
+    }
+  }
+}
+
+@keyframes homeTermBlink {
+  0%, 100% {
+    opacity: 1
+  }
+  50% {
+    opacity: 0
+  }
+}
+
+// The template-wide tab padding override; keep tabs compact.
+.plugin-tabs--content {
+  padding: 12px 16px !important
+}
+
 .VPFooter {
   .divider {
     color: var(--vp-c-divider)
@@ -100,12 +546,6 @@ html:not(.dark) {
   --vp-custom-block-tip-text: var(--vp-c-brand-lightest)
   --vp-custom-block-tip-bg: var(--vp-c-brand-dimm)
   --vp-custom-block-info-bg: #212127
-}
-
-.plugin-tabs {
-  &--content {
-    padding: 2rem !important
-  }
 }
 
 /**

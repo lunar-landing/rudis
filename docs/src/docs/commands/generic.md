@@ -1,10 +1,10 @@
 ---
-title: Generic Commands
+title: Connection Commands
 titleTemplate: Commands
-description: Overview of Rudis generic commands including AUTH, CLIENT, ECHO, PING, and SELECT commands.
+description: Overview of Rudis connection commands including AUTH, CLIENT, ECHO, PING, and SELECT commands.
 ---
 
-# Generic Commands
+# Connection Commands
 
 Generic commands are a set of commands used to manage client connections and basic server interactions. These commands don't directly manipulate data, but provide connection management, server status checking, and other basic functionalities.
 
